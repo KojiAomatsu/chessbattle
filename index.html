@@ -1,0 +1,2276 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>CHESS BATTLE PoC</title>
+<style>
+  :root{
+    --bg:#131019;
+    --panel:#1a1624;
+    --panel2:#221c30;
+    --line:#3d3652;
+    --line-dim:#2a2438;
+    --ink:#efe6d5;
+    --dim:#8f88a0;
+    --blue:#4f9cf7;
+    --red:#e8474f;
+    --gold:#eec55f;
+    --green:#8fce6e;
+    --orange:#e8a44e;
+    --sq-light:#d8c9a2;
+    --sq-dark:#b2a182;
+    --disp:'Arial Black', Impact, 'Hiragino Kaku Gothic StdN', sans-serif;
+    --body:system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--body);
+    display:flex; justify-content:center;
+    overflow-x:hidden;
+  }
+  img{image-rendering:pixelated;}
+  button{font-family:var(--body); color:var(--ink);}
+  #app{
+    width:min(480px,100vw);
+    height:100vh; height:100dvh;
+    display:flex; flex-direction:column;
+    padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+    gap:6px;
+    position:relative;
+    overflow-y:auto; /* 盤面は縮めない。入り切らない極小画面ではスクロール */
+  }
+  /* outer pixel frame (corner brackets like the mock) */
+  #frame{
+    position:absolute; inset:4px; pointer-events:none; z-index:0;
+    border:2px solid var(--line-dim);
+    border-radius:10px;
+  }
+  #frame::before,#frame::after{
+    content:''; position:absolute; width:14px; height:14px;
+    border:3px solid var(--line);
+  }
+  #frame::before{top:-3px; left:-3px; border-right:none; border-bottom:none;}
+  #frame::after{bottom:-3px; right:-3px; border-left:none; border-top:none;}
+  #app>*{position:relative; z-index:1; flex-shrink:0;}
+  #app.shake{animation:shake .35s;}
+  @keyframes shake{
+    0%,100%{transform:translateX(0)}
+    20%{transform:translateX(-8px)}
+    40%{transform:translateX(7px)}
+    60%{transform:translateX(-5px)}
+    80%{transform:translateX(3px)}
+  }
+  @media (prefers-reduced-motion: reduce){
+    #app.shake{animation:none;}
+    .dmgpop{display:none!important;}
+    .char.lunge{animation:none!important;}
+    .sacfx{display:none!important;}
+  }
+
+  .pxpanel{
+    background:var(--panel);
+    border:2px solid var(--line);
+    border-radius:8px;
+    box-shadow:0 0 0 2px #0b0910;
+  }
+
+  /* ================= HUD ================= */
+  #hud{
+    display:grid;
+    grid-template-columns:1fr auto 1fr;
+    gap:8px;
+    align-items:center;
+    padding:5px 8px;
+  }
+  .fighter{display:flex; gap:8px; align-items:center; min-width:0;}
+  .fighter.enemy{flex-direction:row-reverse;}
+  .facecol{display:flex; flex-direction:column; align-items:center; gap:3px;}
+  .sidename{
+    font-family:var(--disp); font-size:11px; letter-spacing:.12em;
+  }
+  .you .sidename{color:var(--blue);}
+  .enemy .sidename{color:var(--red);}
+  .face{
+    width:38px; height:38px;
+    border:2px solid var(--line);
+    border-radius:6px;
+    background:var(--panel2);
+    display:flex; align-items:center; justify-content:center;
+    font-size:19px; overflow:hidden;
+    position:relative;
+  }
+  .you .face{border-color:#2b4d7d;}
+  .enemy .face{border-color:#7d2b33;}
+  .fighter.active .face{box-shadow:0 0 10px -2px currentColor;}
+  .you.active .face{color:var(--blue);}
+  .enemy.active .face{color:var(--red);}
+  /* 拳の育ち具合(いま殴ったら何秒削れるか) */
+  .pwr{
+    font-size:9px; color:var(--gold); line-height:1;
+    font-variant-numeric:tabular-nums; letter-spacing:.02em;
+  }
+  .pwr.grow{animation:pwrgrow .6s;}
+  @keyframes pwrgrow{
+    0%,100%{transform:scale(1); filter:none;}
+    35%{transform:scale(1.5); filter:drop-shadow(0 0 6px var(--gold));}
+  }
+  .face img{width:100%; height:100%; object-fit:cover; display:none;}
+  .face.hasimg img{display:block;}
+  .face.hasimg .fb{display:none;}
+  .timecol{flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;}
+  .enemy .timecol{align-items:flex-end;}
+  .timelabel{
+    display:flex; align-items:baseline; gap:6px;
+    font-family:var(--disp); font-size:10px; letter-spacing:.14em; color:var(--dim);
+  }
+  .enemy .timelabel{flex-direction:row-reverse;}
+  .timenum{
+    font-size:15px; color:var(--ink);
+    font-variant-numeric:tabular-nums;
+  }
+  .bar{
+    width:100%; height:10px;
+    background:#0d0b13;
+    border:1px solid var(--line-dim);
+    border-radius:3px;
+    overflow:hidden;
+  }
+  .bar i{
+    display:block; height:100%; width:100%;
+    transition:width .25s;
+  }
+  .you .bar i{background:linear-gradient(180deg,#6cb0ff,#2f6fd0);}
+  .enemy .bar i{background:linear-gradient(180deg,#ff6f6f,#c02830);}
+  .bar.hitflash i{filter:brightness(2);}
+  #turnbox{
+    text-align:center; padding:0 6px;
+  }
+  #turnbox .tlabel{
+    font-family:var(--disp); font-size:10px; letter-spacing:.2em; color:var(--dim);
+  }
+  #turnNo{
+    font-family:var(--disp); font-size:22px; letter-spacing:.05em; line-height:1.05;
+  }
+  #turnbox .gems{font-size:9px; color:var(--dim); letter-spacing:.3em;}
+
+  /* ================= score row ================= */
+  #scores{
+    display:grid;
+    grid-template-columns:1fr auto 1fr;
+    gap:6px; align-items:stretch;
+  }
+  .scorebox{
+    padding:4px 8px 5px;
+  }
+  .scorebox .stitle{
+    font-size:10px; letter-spacing:.06em; margin-bottom:2px; white-space:nowrap;
+  }
+  .scorebox.you .stitle{color:var(--blue);}
+  .scorebox.enemy .stitle{color:var(--red);}
+  .scorebox.enemy{background:#241722; border-color:#5c3040;}
+  .srow{display:flex; align-items:center; gap:8px;}
+  .legend{display:flex; gap:6px; flex:1; justify-content:space-between; max-width:170px;}
+  .legend .lg{display:flex; flex-direction:column; align-items:center; line-height:1.1;}
+  .legend .lg .g{font-size:14px; color:#cfc6b5;}
+  .legend .lg .v{font-size:9px; color:var(--dim); font-variant-numeric:tabular-nums;}
+  .scoreval{
+    margin-left:auto;
+    font-family:var(--disp); font-size:21px;
+    font-variant-numeric:tabular-nums;
+  }
+  .scorebox.you .scoreval{color:var(--blue);}
+  .scorebox.enemy .scoreval{color:var(--red);}
+  #vs{
+    align-self:center;
+    font-family:var(--disp); font-size:18px; letter-spacing:.05em; color:var(--ink);
+  }
+  @media (max-width:370px){.legend{display:none;} .scoreval{margin:0 auto;}}
+
+  /* ================= battle scene ================= */
+  #scene{
+    /* 優先度最下位: 余った高さを吸収し、足りない時は真っ先に縮む */
+    flex:1 1 90px;
+    height:auto; min-height:36px; max-height:170px;
+    border:2px solid var(--line);
+    border-radius:8px;
+    box-shadow:0 0 0 2px #0b0910;
+    position:relative;
+    overflow:hidden;
+    /* CSS placeholder: dusk sky + city + rooftop (replaced by bg image asset) */
+    background:
+      linear-gradient(180deg,#241a3a 0%, #3a2350 34%, #6b3455 58%, #2a2136 58.5%, #201a2b 100%);
+  }
+  #scene .city{
+    position:absolute; left:0; right:0; top:22%; height:36%;
+    background:
+      repeating-linear-gradient(90deg,
+        #191227 0 26px, transparent 26px 34px,
+        #150f21 34px 70px, transparent 70px 78px,
+        #1c142b 78px 108px, transparent 108px 122px);
+    opacity:.9;
+  }
+  #scene .fence{
+    position:absolute; left:0; right:0; top:34%; height:26%;
+    background:
+      repeating-linear-gradient(60deg, transparent 0 7px, rgba(150,150,170,.16) 7px 8px),
+      repeating-linear-gradient(-60deg, transparent 0 7px, rgba(150,150,170,.16) 7px 8px);
+    border-top:1px solid rgba(150,150,170,.25);
+  }
+  #scene.hasimg{background:#000;}
+  #scene.hasimg .city,#scene.hasimg .fence{display:none;}
+  #scene>img.bg{
+    position:absolute; inset:0; width:100%; height:100%;
+    object-fit:cover; display:none;
+  }
+  #scene.hasimg>img.bg{display:block;}
+  .char{
+    position:absolute; bottom:8px;
+    width:96px; height:96px;
+    display:flex; align-items:flex-end; justify-content:center;
+    transition:transform .12s;
+  }
+  .char img{width:100%; height:100%; object-fit:contain; display:none;}
+  .char.hasimg img{display:block;}
+  .char .fb{
+    font-size:52px; line-height:1;
+    filter:drop-shadow(0 3px 2px rgba(0,0,0,.5));
+  }
+  .char.hasimg .fb{display:none;}
+  /* YOU は左に立って右を向く。ENEMY は右に立って左(=YOU)を向く。
+     char_enemy.png は元から左向きに描かれているので、画像そのものは反転しない。
+     絵文字フォールバック(🗡️)だけは右向きなので反転して向かい合わせる。 */
+  #char_w{left:10%;}
+  #char_b{right:10%;}
+  #char_b .fb{transform:scaleX(-1);}
+  #char_w.lunge{animation:lungeR .4s;}
+  #char_b.lunge{animation:lungeL .4s;}
+  /* 踏み込みは必ず相手側へ。YOU は右へ、ENEMY は左へ。 */
+  @keyframes lungeR{30%{transform:translateX(46px);}100%{transform:translateX(0);}}
+  @keyframes lungeL{30%{transform:translateX(-46px);}100%{transform:translateX(0);}}
+  #char_w.hurt,#char_b.hurt{filter:brightness(2) saturate(0);}
+  .dmgpop{
+    position:absolute; z-index:5;
+    font-family:var(--disp); font-size:26px;
+    color:#ff5a5a;
+    text-shadow:0 0 8px rgba(232,71,79,.9), 0 2px 0 #000;
+    pointer-events:none;
+    animation:pop .7s forwards;
+  }
+  @keyframes pop{
+    0%{transform:scale(.4) rotate(-6deg); opacity:0;}
+    25%{transform:scale(1.3) rotate(2deg); opacity:1;}
+    100%{transform:scale(1) translateY(-26px); opacity:0;}
+  }
+
+  /* ================= board ================= */
+  #boardarea{
+    /* 最優先: 常に横幅いっぱい・縮まない */
+    flex:none;
+    position:relative; /* 捨て身エフェクトの基準 */
+    padding:6px 6px 2px 2px;
+    background:var(--panel);
+    border:2px solid var(--line);
+    border-radius:8px;
+    box-shadow:0 0 0 2px #0b0910;
+  }
+  #boardgrid{
+    display:grid;
+    grid-template-columns:16px 1fr;
+    grid-template-rows:1fr 16px;
+    gap:0;
+    width:100%;
+  }
+  #ranks{
+    display:flex; flex-direction:column;
+    font-size:10px; color:var(--dim);
+    font-variant-numeric:tabular-nums;
+  }
+  #ranks span{flex:1; display:flex; align-items:center; justify-content:center;}
+  #files{
+    grid-column:2;
+    display:flex;
+    font-size:10px; color:var(--dim);
+  }
+  #files span{flex:1; display:flex; align-items:center; justify-content:center; padding-top:4px;}
+  #board{
+    display:grid;
+    grid-template-columns:repeat(8,1fr);
+    grid-template-rows:repeat(8,1fr);
+    aspect-ratio:1/1;
+    width:100%;
+    border:2px solid #0b0910;
+    user-select:none;
+    container-type:size;
+    min-height:0; min-width:0;
+  }
+  .sq{
+    display:flex; align-items:center; justify-content:center;
+    font-size:min(8.2vw,36px);
+    font-size:10.5cqw;
+    line-height:1;
+    cursor:pointer;
+    position:relative;
+    touch-action:manipulation;
+  }
+  .sq.light{background:var(--sq-light);}
+  .sq.dark{background:var(--sq-dark);}
+  .sq img.pcimg{width:88%; height:88%; object-fit:contain; pointer-events:none;
+    filter:drop-shadow(0 2px 1px rgba(0,0,0,.35));}
+  .sq .pc{filter:drop-shadow(0 2px 1px rgba(0,0,0,.35)); pointer-events:none;}
+  .sq .pc.w{color:#fbf6ec; text-shadow:0 0 2px #4a4030;}
+  .sq .pc.b{color:#221d17;}
+  .sq.sel{outline:3px solid var(--gold); outline-offset:-3px; z-index:1;}
+  .sq.last{outline:3px solid var(--blue); outline-offset:-3px; z-index:1;}
+  .sq.mv::after{
+    content:''; position:absolute; width:26%; height:26%;
+    border-radius:50%; background:rgba(238,197,95,.8);
+  }
+  .sq.cap::after{
+    content:''; position:absolute; inset:6%;
+    border-radius:50%; border:3px solid rgba(232,71,79,.85);
+  }
+  .sq.chk{animation:dangerpulse .9s infinite; z-index:1;}
+  .sq.chk::before{
+    content:'⚠'; position:absolute; top:2%; right:4%; z-index:2;
+    font-size:min(3.4vw,15px); font-size:4.2cqw; line-height:1;
+    color:#ffd23f; text-shadow:0 0 3px #000, 0 1px 0 #000;
+    animation:dangerblink .9s infinite;
+    pointer-events:none;
+  }
+  @keyframes dangerpulse{
+    0%,100%{box-shadow:inset 0 0 0 100vmax rgba(232,71,79,.45);}
+    50%{box-shadow:inset 0 0 0 100vmax rgba(232,71,79,.15);}
+  }
+  @keyframes dangerblink{50%{opacity:.3;}}
+  @media (prefers-reduced-motion: reduce){
+    .sq.chk{animation:none; box-shadow:inset 0 0 0 100vmax rgba(232,71,79,.4);}
+    .sq.chk::before{animation:none;}
+  }
+  /* 選択中の駒が「捨て身」に使える時の目印 */
+  .sq.sacready{box-shadow:inset 0 0 0 100vmax rgba(238,197,95,.18);}
+  /* 捨て身で駒が砕け散る演出(#boardarea 直下に絶対配置) */
+  .sacfx{
+    position:absolute; z-index:3; pointer-events:none;
+    display:flex; align-items:center; justify-content:center;
+    line-height:1;
+    animation:sacburst .6s ease-out forwards;
+  }
+  .sacfx img{width:88%; height:88%; object-fit:contain;}
+  .sacfx::before{
+    content:''; position:absolute; inset:0; border-radius:50%;
+    animation:sacring .6s ease-out forwards;
+  }
+  @keyframes sacburst{
+    0%{transform:scale(1); opacity:1;}
+    30%{transform:scale(1.5) rotate(-12deg); opacity:1;
+        filter:brightness(2.2) drop-shadow(0 0 9px var(--gold));}
+    100%{transform:scale(.25) rotate(22deg); opacity:0;}
+  }
+  @keyframes sacring{
+    0%{box-shadow:0 0 0 0 rgba(238,197,95,.85);}
+    100%{box-shadow:0 0 0 24px rgba(238,197,95,0);}
+  }
+
+  #log{
+    font-size:10px; color:var(--dim);
+    text-align:center; min-height:12px;
+  }
+  /* 低い画面: 優先度最下位のキャラクターエリアから畳み、残りのUIも圧縮 */
+  @media (max-height:720px){
+    #scene{display:none;}
+    #turnbox .gems{display:none;}
+    .face{width:30px; height:30px; font-size:15px;}
+    #turnNo{font-size:17px;}
+    .scoreval{font-size:17px;}
+    .legend .lg .g{font-size:12px;}
+    .calccell .cv{font-size:15px;}
+    .calccell.total .cv{font-size:17px;}
+    #myclock .cv{font-size:16px;}
+    #app{gap:5px;}
+  }
+
+  /* ================= attack panel ================= */
+  #attackBtn{
+    display:block; width:100%;
+    background:var(--panel);
+    border:2px solid var(--line);
+    border-radius:8px;
+    box-shadow:0 0 0 2px #0b0910;
+    padding:8px 8px 10px;
+    cursor:pointer;
+    transition:transform .05s, border-color .15s;
+  }
+  #attackBtn:active:not(:disabled){transform:scale(.98);}
+  #attackBtn:not(:disabled){border-color:#7d2b33;}
+  #attackBtn:disabled{opacity:.45; cursor:default;}
+  #attackBtn .atitle{
+    font-size:12px; font-weight:800; letter-spacing:.08em;
+    color:var(--red);
+    margin-bottom:6px;
+  }
+  #attackBtn:not(:disabled) .atitle{animation:atkglow 1.6s infinite;}
+  @keyframes atkglow{50%{text-shadow:0 0 10px rgba(232,71,79,.9);}}
+  /* 捨て身モード: 駒を選んでいる間は見た目ごと切り替える */
+  #attackBtn.sac:not(:disabled){border-color:var(--gold); background:#241f14;}
+  #attackBtn.sac .atitle{color:var(--gold);}
+  #attackBtn.sac:not(:disabled) .atitle{animation:sacglow 1.2s infinite;}
+  @keyframes sacglow{50%{text-shadow:0 0 12px rgba(238,197,95,.95);}}
+  .calcrow{
+    display:grid;
+    grid-template-columns:1fr 1fr 1fr auto 1fr;
+    gap:6px; align-items:stretch;
+  }
+  /* 捨て身で伸びる項をハイライト */
+  .calccell.up{border-color:var(--gold); background:#2c2513;}
+  .calccell.up .cl{color:var(--gold);}
+  .calccell.up .cv{color:var(--gold);}
+  .calccell{
+    background:var(--panel2);
+    border:1px solid var(--line-dim);
+    border-radius:6px;
+    padding:4px 4px 5px;
+    text-align:center;
+  }
+  .calccell .cl{font-size:9px; white-space:nowrap; margin-bottom:2px;}
+  .calccell .cv{
+    font-family:var(--disp); font-size:17px;
+    font-variant-numeric:tabular-nums; line-height:1;
+  }
+  .calccell.base .cl{color:var(--dim);} .calccell.base .cv{color:var(--ink);}
+  .calccell.front .cl{color:var(--green);} .calccell.front .cv{color:var(--green);}
+  .calccell.mult .cl{color:var(--orange);} .calccell.mult .cv{color:var(--orange);}
+  .calccell.total{border-color:#5c3040;}
+  .calccell.total .cl{color:var(--red);} .calccell.total .cv{color:var(--red); font-size:20px;}
+  .eq{
+    align-self:center; text-align:center;
+    font-family:var(--disp); font-size:18px; color:var(--dim);
+  }
+  @media (max-width:390px){.calccell .cv{font-size:16px;} .calccell.total .cv{font-size:20px;}}
+
+  /* ================= footer ================= */
+  #footer{
+    display:flex; justify-content:space-between; align-items:stretch; gap:8px;
+    margin-top:2px;
+  }
+  #menuBtn{
+    background:var(--panel);
+    border:2px solid var(--line);
+    border-radius:8px;
+    box-shadow:0 0 0 2px #0b0910;
+    padding:4px 16px;
+    cursor:pointer;
+    display:flex; flex-direction:column; align-items:center; gap:1px;
+  }
+  #menuBtn .bars{font-size:14px; line-height:1;}
+  #menuBtn .mtxt{font-size:9px; color:var(--dim); letter-spacing:.1em;}
+  #myclock{
+    padding:4px 18px;
+    text-align:center;
+  }
+  #myclock .cl{font-size:9px; color:var(--dim); letter-spacing:.08em;}
+  #myclock .cv{
+    font-family:var(--disp); font-size:19px; line-height:1.1;
+    font-variant-numeric:tabular-nums;
+  }
+  #myclock .cv.warn{color:var(--orange);}
+  #myclock .cv.low{color:var(--red); animation:blink .5s infinite; font-size:26px;}
+  @keyframes blink{50%{opacity:.35;}}
+
+  /* ===== 残り5秒の大カウントダウン(盤面の上に重ねる) ===== */
+  #bigcount{
+    position:absolute; inset:0; z-index:6;
+    display:none; align-items:center; justify-content:center;
+    pointer-events:none;
+    font-family:var(--disp); font-size:44vw; line-height:1;
+    color:rgba(232,71,79,.42);
+    text-shadow:0 0 24px rgba(232,71,79,.55), 0 0 3px #000;
+  }
+  #bigcount.on{display:flex;}
+  #bigcount.beat{animation:countbeat .6s ease-out;}
+  @keyframes countbeat{
+    0%{transform:scale(1.55); opacity:0;}
+    18%{opacity:1;}
+    100%{transform:scale(1); opacity:1;}
+  }
+  /* 盤の外周も赤く脈打たせて、目を落としていなくても気づけるようにする */
+  #boardarea.danger{
+    border-color:var(--red);
+    animation:dangerframe .5s infinite;
+  }
+  @keyframes dangerframe{
+    0%,100%{box-shadow:0 0 0 2px #0b0910, 0 0 14px 2px rgba(232,71,79,.75);}
+    50%    {box-shadow:0 0 0 2px #0b0910, 0 0 4px 0 rgba(232,71,79,.25);}
+  }
+
+  /* ===== 時間切れでスキップされたことの明示 ===== */
+  /* #app>* が position:relative を当てているので、詳細度で上回る必要がある */
+  #app>.skipbanner{
+    position:absolute; left:0; right:0; top:38%; z-index:12;
+    display:flex; flex-direction:column; align-items:center; gap:4px;
+    pointer-events:none;
+    animation:skipin 1.9s forwards;
+  }
+  .skipbanner b{
+    font-family:var(--disp); font-size:40px; letter-spacing:.06em;
+    color:var(--red); text-shadow:0 0 14px rgba(232,71,79,.9), 0 3px 0 #000;
+  }
+  .skipbanner span{
+    font-size:13px; font-weight:700; color:var(--ink);
+    background:rgba(10,8,16,.9); border:2px solid var(--red);
+    border-radius:6px; padding:5px 12px;
+  }
+  .skipbanner i{
+    font-style:normal; font-family:var(--disp); font-size:17px; color:var(--gold);
+    background:rgba(10,8,16,.9); border-radius:4px; padding:2px 10px;
+  }
+  @keyframes skipin{
+    0%{transform:scale(.6); opacity:0;}
+    12%{transform:scale(1.08); opacity:1;}
+    20%{transform:scale(1);}
+    80%{opacity:1;}
+    100%{opacity:0; transform:translateY(-14px);}
+  }
+
+  /* ===== CPU 思考中 ===== */
+  #thinking{
+    position:absolute; top:10px; right:12px; z-index:5;
+    display:none; align-items:center; gap:6px;
+    font-size:10px; letter-spacing:.08em; color:var(--red);
+    background:rgba(10,8,16,.82);
+    border:1px solid #5c3040; border-radius:20px;
+    padding:3px 10px 3px 8px;
+    pointer-events:none;
+  }
+  #thinking.on{display:flex;}
+  #thinking .dot{
+    width:6px; height:6px; border-radius:50%; background:var(--red);
+    animation:think .9s infinite;
+  }
+  @keyframes think{0%,100%{opacity:.25;}50%{opacity:1;}}
+  @media (prefers-reduced-motion: reduce){
+    #bigcount.beat,#boardarea.danger,#thinking .dot{animation:none;}
+    #myclock .cv.low{animation:none;}
+  }
+
+  /* ================= overlays ================= */
+  .overlay{
+    position:fixed; inset:0;
+    background:rgba(10,8,16,.92);
+    display:flex; align-items:center; justify-content:center;
+    z-index:10; padding:20px;
+  }
+  .card{
+    width:min(420px,100%);
+    background:var(--panel);
+    border:2px solid var(--line);
+    border-radius:12px;
+    box-shadow:0 0 0 2px #0b0910;
+    padding:22px 20px;
+  }
+  .card h1{
+    font-family:var(--disp);
+    font-size:24px; letter-spacing:.06em;
+    text-align:center;
+  }
+  .card h1 .x{color:var(--gold);}
+  .tagline{text-align:center; font-size:12px; color:var(--dim); margin:6px 0 18px;}
+  .picklabel{
+    font-family:var(--disp); font-size:12px; letter-spacing:.08em;
+    margin-bottom:6px; color:var(--red);
+  }
+  .opts{display:flex; gap:8px;}
+  .opt{
+    flex:1; background:var(--panel2); border:2px solid transparent;
+    border-radius:8px; padding:9px 8px; cursor:pointer;
+    text-align:left;
+  }
+  .opt b{display:block; font-size:13px;}
+  .opt small{display:block; font-size:10px; color:var(--dim); margin-top:2px;}
+  .opt.sel{border-color:var(--gold); background:#2c2540;}
+  .bigbtn{
+    width:100%; margin-top:16px;
+    border:none; border-radius:8px;
+    padding:13px;
+    background:var(--gold); color:#131019;
+    font-family:var(--disp); font-size:15px; letter-spacing:.1em;
+    cursor:pointer;
+    box-shadow:0 3px 0 #8a6d2a;
+  }
+  .bigbtn:active{transform:translateY(2px); box-shadow:0 1px 0 #8a6d2a;}
+  .subbtn{
+    width:100%; margin-top:10px;
+    border:2px solid var(--line); border-radius:8px;
+    padding:11px;
+    background:var(--panel2);
+    font-size:13px; cursor:pointer;
+  }
+  .rulebox{
+    font-size:11px; color:var(--dim); line-height:1.7;
+    background:#141020; border:1px solid var(--line-dim);
+    border-radius:8px; padding:10px 12px;
+    margin-top:14px;
+  }
+  .rulebox b{color:var(--ink);}
+  #resultTitle{
+    font-family:var(--disp); font-size:32px; text-align:center;
+    letter-spacing:.05em; margin-bottom:6px;
+  }
+  #resultSub{text-align:center; font-size:13px; color:var(--dim); margin-bottom:10px;}
+
+  /* ================= リザルト分析 ================= */
+  /* 情報量が多いのでカード自体をスクロールさせる */
+  #resultOverlay{align-items:flex-start; overflow-y:auto; padding:14px;}
+  #resultCard{max-height:none;}
+  .rsec{
+    background:#141020; border:1px solid var(--line-dim);
+    border-radius:8px; padding:9px 11px 11px; margin-top:10px;
+  }
+  .rsectitle{
+    font-family:var(--disp); font-size:10px; letter-spacing:.14em;
+    color:var(--gold); margin-bottom:7px;
+  }
+  .rsectitle small{color:var(--dim); font-family:var(--body); letter-spacing:0; font-size:10px;}
+
+  /* --- 決着図(ミニ盤) --- */
+  #finalBoard{
+    display:grid; grid-template-columns:repeat(8,1fr);
+    width:min(240px,100%); margin:0 auto;
+    aspect-ratio:1/1;
+    border:2px solid #0b0910;
+    container-type:size;
+  }
+  #finalBoard .fsq{
+    display:flex; align-items:center; justify-content:center;
+    font-size:9.5cqw; line-height:1; position:relative;
+  }
+  #finalBoard .fsq.light{background:var(--sq-light);}
+  #finalBoard .fsq.dark{background:var(--sq-dark);}
+  #finalBoard .fsq img{width:86%; height:86%; object-fit:contain;}
+  #finalBoard .fsq .pc.w{color:#fbf6ec; text-shadow:0 0 2px #4a4030;}
+  #finalBoard .fsq .pc.b{color:#221d17;}
+  #finalBoard .fsq.last{box-shadow:inset 0 0 0 100vmax rgba(79,156,247,.35);}
+  #finalBoard .fsq.mate{box-shadow:inset 0 0 0 100vmax rgba(232,71,79,.55);}
+
+  /* --- 診断 --- */
+  #verdict{list-style:none; display:flex; flex-direction:column; gap:6px;}
+  #verdict li{
+    font-size:11.5px; line-height:1.6; color:var(--ink);
+    padding-left:16px; position:relative;
+  }
+  #verdict li::before{
+    content:'▸'; position:absolute; left:2px; color:var(--gold);
+  }
+  #verdict li.bad::before{content:'✕'; color:var(--red);}
+  #verdict li.good::before{content:'✓'; color:var(--green);}
+  #verdict li b{color:var(--gold);}
+
+  /* --- 推移グラフ(ライフ / 局面) --- */
+  #lpchart,#evchart{width:100%;}
+  #lpchart svg,#evchart svg{width:100%; height:104px; display:block;}
+  .chartlegend{
+    display:flex; gap:12px; justify-content:center; flex-wrap:wrap;
+    font-size:9px; color:var(--dim); margin-top:4px;
+  }
+  .chartlegend .sw{display:inline-block; width:14px; height:3px; margin-right:4px; vertical-align:middle;}
+  .chartlegend .sw.you{background:var(--blue);}
+  .chartlegend .sw.enemy{background:var(--red);}
+  .chartlegend .sw.sac{
+    width:7px; height:7px; background:var(--gold);
+    transform:rotate(45deg); margin-right:6px;
+  }
+
+  /* --- スタッツ表 --- */
+  #statTable{width:100%; border-collapse:collapse; font-size:11px;}
+  #statTable td,#statTable th{padding:3px 4px; border-bottom:1px solid var(--line-dim);}
+  #statTable th{font-size:9px; color:var(--dim); font-weight:400; letter-spacing:.06em;}
+  #statTable td.lbl{color:var(--dim); font-size:10px;}
+  #statTable td.v{
+    text-align:center; font-variant-numeric:tabular-nums;
+    font-family:var(--disp); font-size:13px; width:31%;
+  }
+  #statTable td.v.you{color:var(--blue);} #statTable td.v.enemy{color:var(--red);}
+  #statTable tr.hi td.v{font-size:15px;}
+  #statTable .sacline{font-size:10px; color:var(--dim); text-align:center; letter-spacing:.06em;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="frame"></div>
+
+  <!-- ===== HUD ===== -->
+  <div id="hud" class="pxpanel">
+    <div class="fighter you" id="fighter_w">
+      <div class="facecol">
+        <span class="sidename">YOU</span>
+        <div class="face" id="face_w"><span class="fb">🥊</span><img alt=""></div>
+        <span class="pwr" id="pwr_w"></span>
+      </div>
+      <div class="timecol">
+        <div class="timelabel">LIFE <span class="timenum" id="tnum_w"></span></div>
+        <div class="bar" id="bar_w"><i></i></div>
+      </div>
+    </div>
+    <div id="turnbox">
+      <div class="tlabel">TURN</div>
+      <div id="turnNo">01</div>
+      <div class="gems">✦ ✦ ✦</div>
+    </div>
+    <div class="fighter enemy" id="fighter_b">
+      <div class="facecol">
+        <span class="sidename">ENEMY</span>
+        <div class="face" id="face_b"><span class="fb">🗡️</span><img alt=""></div>
+        <span class="pwr" id="pwr_b"></span>
+      </div>
+      <div class="timecol">
+        <div class="timelabel">LIFE <span class="timenum" id="tnum_b"></span></div>
+        <div class="bar" id="bar_b"><i></i></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== captured points ===== -->
+  <div id="scores">
+    <div class="scorebox you pxpanel">
+      <div class="stitle">取った駒の点数</div>
+      <div class="srow">
+        <div class="legend" id="legend_w"></div>
+        <span class="scoreval" id="score_w">0</span>
+      </div>
+    </div>
+    <div id="vs">VS</div>
+    <div class="scorebox enemy pxpanel">
+      <div class="stitle">取られた駒の点数</div>
+      <div class="srow">
+        <div class="legend" id="legend_b"></div>
+        <span class="scoreval" id="score_b">0</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== battle scene ===== -->
+  <div id="scene">
+    <img class="bg" alt="">
+    <div class="city"></div>
+    <div class="fence"></div>
+    <div class="char" id="char_w"><span class="fb">🥊</span><img alt=""></div>
+    <div class="char" id="char_b"><span class="fb">🗡️</span><img alt=""></div>
+  </div>
+
+  <!-- ===== board ===== -->
+  <div id="boardarea">
+    <div id="bigcount"></div>
+    <div id="thinking"><span class="dot"></span>ENEMY 思考中…</div>
+    <div id="boardgrid">
+      <div id="ranks"></div>
+      <div id="board"></div>
+      <div id="files"></div>
+    </div>
+  </div>
+
+  <div id="log">駒を動かす / 攻撃する / 駒を選んで攻撃(捨て身アタック)。</div>
+
+  <!-- ===== attack / damage calc ===== -->
+  <button id="attackBtn">
+    <div class="atitle" id="atitle">攻撃する（ダメージ計算）</div>
+    <div class="calcrow">
+      <div class="calccell base" id="cell_base">
+        <div class="cl" id="lbl_base"></div>
+        <div class="cv" id="dmg_base"></div>
+      </div>
+      <div class="calccell mult" id="cell_mult">
+        <div class="cl" id="lbl_mult"></div>
+        <div class="cv" id="dmg_mult"></div>
+      </div>
+      <div class="calccell front" id="cell_front">
+        <div class="cl" id="lbl_front"></div>
+        <div class="cv" id="dmg_front"></div>
+      </div>
+      <div class="eq">=</div>
+      <div class="calccell total">
+        <div class="cl">予想ダメージ</div>
+        <div class="cv" id="dmg_total"></div>
+      </div>
+    </div>
+  </button>
+
+  <!-- ===== footer ===== -->
+  <div id="footer">
+    <button id="menuBtn">
+      <span class="bars">☰</span>
+      <span class="mtxt">メニュー</span>
+    </button>
+    <div id="myclock" class="pxpanel">
+      <div class="cl" id="myclock_l">この手番の残り</div>
+      <div class="cv" id="myclock_v"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== start overlay ===== -->
+<div class="overlay" id="startOverlay">
+  <div class="card">
+    <h1>CHESS<span class="x">×</span>BATTLE
+      <small style="font-size:12px;color:var(--dim);" id="verLabel"></small></h1>
+    <p class="tagline">1手で指すか、1手で殴るか、駒を捨てて殴るか。</p>
+    <div class="picklabel">ENEMY LEVEL</div>
+    <div class="opts" id="modeOpts">
+      <button class="opt" data-mode="easy"><b>よわい</b><small></small></button>
+      <button class="opt sel" data-mode="normal"><b>ふつう</b><small></small></button>
+      <button class="opt" data-mode="hard"><b>つよい</b><small></small></button>
+    </div>
+    <button class="bigbtn" id="startBtn">ゴングを鳴らす</button>
+    <div class="rulebox" id="ruleStart"></div>
+  </div>
+</div>
+
+<!-- ===== menu overlay ===== -->
+<div class="overlay" id="menuOverlay" style="display:none;">
+  <div class="card">
+    <h1 style="font-size:18px;">MENU</h1>
+    <button class="bigbtn" id="resumeBtn">つづける</button>
+    <button class="subbtn" id="retireBtn">最初からやり直す</button>
+    <div class="rulebox" id="ruleMenu"></div>
+  </div>
+</div>
+
+<!-- ===== result overlay ===== -->
+<div class="overlay" id="resultOverlay" style="display:none;">
+  <div class="card" id="resultCard">
+    <div id="resultTitle"></div>
+    <div id="resultSub"></div>
+
+    <!-- 決着図: チェックメイトなどの最終盤面をその場で見せる -->
+    <div class="rsec">
+      <div class="rsectitle">決着図 <small id="finalNote"></small></div>
+      <div id="finalBoard"></div>
+    </div>
+
+    <!-- 数値 -->
+    <div class="rsec">
+      <div class="rsectitle">スタッツ</div>
+      <table id="statTable"></table>
+    </div>
+
+    <!-- LP推移 -->
+    <div class="rsec">
+      <div class="rsectitle">ライフ推移</div>
+      <div id="lpchart"></div>
+      <div class="chartlegend">
+        <span><i class="sw you"></i>YOU</span><span><i class="sw enemy"></i>ENEMY</span>
+      </div>
+    </div>
+
+    <!-- 盤面評価の推移(駒得と位置の優劣) -->
+    <div class="rsec">
+      <div class="rsectitle">局面推移 <small>— 盤の上での優劣</small></div>
+      <div id="evchart"></div>
+      <div class="chartlegend">
+        <span><i class="sw you"></i>上=あなた優勢</span>
+        <span><i class="sw enemy"></i>下=相手優勢</span>
+        <span><i class="sw sac"></i>あなたの捨て身</span>
+      </div>
+    </div>
+
+    <!-- 勝因/敗因の診断 -->
+    <div class="rsec">
+      <div class="rsectitle">なぜこうなったか</div>
+      <ul id="verdict"></ul>
+    </div>
+
+    <button class="bigbtn" id="restartBtn">再戦する</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* =========================================================
+   CHESS BATTLE PoC
+   - v5 の「捨て身アタック」= 拳の育成システムを、時間制 → ライフポイント制に置き換えたのが v6
+   - プレイヤー(白/YOU) vs CPU(黒/ENEMY) 固定
+   - リソースは LP。1手(移動・攻撃・時間切れ)ごとに「動いた側」の LP が CFG.moveCost 減る。
+     攻撃は上乗せで「相手の」LP を削る。LP が 0 になった側の負け。
+   - ダメージ式:
+       基礎打力 × 基礎倍率 × 前列ボーナス = 予想ダメージ(LP)
+   - 基礎打力 / 基礎倍率 は CFG の初期値から始まり、駒を捧げるたびに恒久的に育つ:
+       ポーン    → 基礎打力に「足し算」(CFG.pawnAdd)
+       その他の駒 → 基礎倍率に「掛け算」(CFG.sacMult)
+     捧げた駒は盤上から消え、点数は相手の取得点に加算される。
+     効果が定義されていない駒(キング)は捧げられない。
+   - 前列ボーナス(v6 の新要素): 捧げた駒が前に出ているほど「その一撃だけ」威力が上がる。
+     自陣最終段 = ×1.0、1段進むごとに +CFG.frontStep(最前列で ×1.7)。通常攻撃には付かない。
+   - 数値はすべて 1/10・1/10000 単位の整数で保持する(下記 T / M)。浮動小数点の誤差が出ないため、
+     プレビュー(パネル表示)と実行結果が必ず一致する。表示は小数第1位まで。
+   - 数値はすべて CFG / AI / PTS に集約。画面の文言もそこから生成される(applyConfigText)
+   - 画像素材は ./assets/ に置くと自動で差し替わる(無ければCSS/絵文字)
+   ========================================================= */
+
+/* ★ ゲームバランスに関わる数値はすべてここ(CFG / AI / PTS)だけを書き換えれば、
+      ルール説明・ボタン・HUD などの文言も含めて自動的に反映される。
+      文言生成は applyConfigText() / hud() が担当。 */
+const CFG = {
+  version: 'v6',        // [T] 画面タイトルとロゴ横に出るバージョン表記
+  lpStart: 100,         // [T] 初期ライフポイント
+  moveCost: 1,          // [T] 1手ごとに自分から減る LP(移動・攻撃・時間切れ すべて共通)
+  turnSeconds: 30,      // [T] 1手あたりの持ち時間(秒)。切れると何もできず moveCost だけ減る
+  baseDmg: 1.0,         // [T] 基礎打力の初期値(LP)
+  baseMult: 1.0,        // [T] 基礎倍率の初期値
+  pawnAdd: 0.5,         // [T] ポーンを捧げた時に基礎打力へ足す値
+  // [T] ポーン以外を捧げた時に基礎倍率へ掛かる値
+  sacMult: {n:1.2, b:1.2, r:1.5, q:2.0},
+  frontStep: 0.1,       // [T] 前列ボーナス: 自陣最終段から1段前進するごとの加算
+  aiDelay: 2000,        // [T] CPU が指すまでの最低待ち時間(ms)。即答されると殴られた実感が湧かない
+  aiDelayJitter: 600,   // [T] 上にランダムで足す幅(ms)
+  warnSeconds: 10,      // [T] 手番の残りがこれ以下で警告表示(オレンジ)
+  dangerSeconds: 5,     // [T] 手番の残りがこれ以下で大カウントダウン(赤)
+};
+
+/* --- 内部表現: すべて整数で持つ ---------------------------------
+   T = 1/10 単位 (LP・基礎打力・前列ボーナス)   例) 1.5 → 15
+   M = 1/10000 単位 (基礎倍率)                  例) ×1.2 → 12000
+   CFG は人が読める小数で書き、ここで一度だけ整数へ変換する。         */
+const T = 10, M = 10000;
+const LP0       = Math.round(CFG.lpStart  * T);
+const COST      = Math.round(CFG.moveCost * T);
+const BASE0     = Math.round(CFG.baseDmg  * T);
+const MULT0     = Math.round(CFG.baseMult * M);
+const PAWN_ADD  = Math.round(CFG.pawnAdd  * T);
+const FRONT_STEP= Math.round(CFG.frontStep* T);
+const SAC_M     = {};
+for(const k in CFG.sacMult) SAC_M[k] = Math.round(CFG.sacMult[k] * M);
+
+/* ---------------- assets ---------------- */
+const ASSET_BASE = 'assets/';
+const ASSET_PATHS = {
+  bg:      'bg_rooftop.png',
+  char_w:  'char_player.png',
+  char_b:  'char_enemy.png',
+  face_w:  'portrait_player.png',
+  face_b:  'portrait_enemy.png',
+};
+for(const c of ['w','b'])for(const t of ['k','q','r','b','n','p'])
+  ASSET_PATHS['pc_'+c+'_'+t] = 'piece_'+c+'_'+t+'.png';
+
+const Assets = {ok:{}};
+function preloadAssets(){
+  for(const key in ASSET_PATHS){
+    const im = new Image();
+    im.onload = ()=>{ Assets.ok[key] = ASSET_BASE+ASSET_PATHS[key]; applyStaticAsset(key); };
+    im.src = ASSET_BASE+ASSET_PATHS[key];
+  }
+}
+function applyStaticAsset(key){
+  if(key==='bg'){
+    const sc=document.getElementById('scene');
+    sc.querySelector('img.bg').src=Assets.ok.bg;
+    sc.classList.add('hasimg');
+  }else if(key==='char_w'||key==='char_b'){
+    const el=document.getElementById(key);
+    el.querySelector('img').src=Assets.ok[key];
+    el.classList.add('hasimg');
+  }else if(key==='face_w'||key==='face_b'){
+    const el=document.getElementById(key);
+    el.querySelector('img').src=Assets.ok[key];
+    el.classList.add('hasimg');
+  }else if(key.startsWith('pc_')){
+    renderBoard(); // 駒画像が読めたら盤を描き直す
+  }
+}
+
+/* ---------------- chess core (v3から流用) ---------------- */
+const PTS={p:1,n:3,b:3,r:5,q:9,k:0};
+const NAME_JA={p:'ポーン',n:'ナイト',b:'ビショップ',r:'ルーク',q:'クイーン',k:'キング'};
+const GLYPH = {
+  w:{k:'♔',q:'♕',r:'♖',b:'♗',n:'♘',p:'♙'},
+  b:{k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'},
+};
+
+let S = null;
+let sel = null;
+let selMoves = [];
+let tickTimer = null;
+let aiPending = false;
+
+function initialBoard(){
+  const B = Array.from({length:8},()=>Array(8).fill(null));
+  const back = ['r','n','b','q','k','b','n','r'];
+  for(let c=0;c<8;c++){
+    B[0][c]={t:back[c],c:'b'};
+    B[1][c]={t:'p',c:'b'};
+    B[6][c]={t:'p',c:'w'};
+    B[7][c]={t:back[c],c:'w'};
+  }
+  return B;
+}
+function inB(r,c){return r>=0&&r<8&&c>=0&&c<8;}
+function other(p){return p==='w'?'b':'w';}
+
+function findKing(B,color){
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=B[r][c];
+    if(p&&p.t==='k'&&p.c===color)return{r,c};
+  }
+  return null;
+}
+
+function attacked(B,r,c,by){
+  const pd = by==='w' ? -1 : 1;
+  for(const dc of [-1,1]){
+    const pr=r-pd, pc=c+dc;
+    if(inB(pr,pc)){const p=B[pr][pc]; if(p&&p.c===by&&p.t==='p')return true;}
+  }
+  const NK=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+  for(const[dr,dc]of NK){const rr=r+dr,cc=c+dc;
+    if(inB(rr,cc)){const p=B[rr][cc]; if(p&&p.c===by&&p.t==='n')return true;}}
+  const KG=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+  for(const[dr,dc]of KG){const rr=r+dr,cc=c+dc;
+    if(inB(rr,cc)){const p=B[rr][cc]; if(p&&p.c===by&&p.t==='k')return true;}}
+  const RAYS=[[[-1,0],[1,0],[0,-1],[0,1]],[[-1,-1],[-1,1],[1,-1],[1,1]]];
+  for(let i=0;i<2;i++){
+    for(const[dr,dc]of RAYS[i]){
+      let rr=r+dr,cc=c+dc;
+      while(inB(rr,cc)){
+        const p=B[rr][cc];
+        if(p){
+          if(p.c===by&&(p.t==='q'||(i===0&&p.t==='r')||(i===1&&p.t==='b')))return true;
+          break;
+        }
+        rr+=dr;cc+=dc;
+      }
+    }
+  }
+  return false;
+}
+function inCheck(B,color){
+  const k=findKing(B,color);
+  return k ? attacked(B,k.r,k.c,other(color)) : false;
+}
+
+function pseudo(B,r,c,st){
+  const p=B[r][c]; if(!p)return[];
+  const out=[];
+  const push=(tr,tc,flags)=>out.push({from:{r,c},to:{r:tr,c:tc},flags:flags||{}});
+  if(p.t==='p'){
+    const d = p.c==='w'?-1:1;
+    const startRow = p.c==='w'?6:1;
+    const promoRow = p.c==='w'?0:7;
+    if(inB(r+d,c)&&!B[r+d][c]){
+      push(r+d,c,{promo:r+d===promoRow});
+      if(r===startRow&&!B[r+2*d][c])push(r+2*d,c,{double:true});
+    }
+    for(const dc of[-1,1]){
+      const rr=r+d,cc=c+dc;
+      if(!inB(rr,cc))continue;
+      const q=B[rr][cc];
+      if(q&&q.c!==p.c)push(rr,cc,{promo:rr===promoRow});
+      else if(!q&&st.ep&&st.ep.r===rr&&st.ep.c===cc)push(rr,cc,{ep:true});
+    }
+  }else if(p.t==='n'){
+    for(const[dr,dc]of[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]){
+      const rr=r+dr,cc=c+dc;
+      if(inB(rr,cc)&&(!B[rr][cc]||B[rr][cc].c!==p.c))push(rr,cc);
+    }
+  }else if(p.t==='k'){
+    for(const[dr,dc]of[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]){
+      const rr=r+dr,cc=c+dc;
+      if(inB(rr,cc)&&(!B[rr][cc]||B[rr][cc].c!==p.c))push(rr,cc);
+    }
+    const row = p.c==='w'?7:0;
+    if(r===row&&c===4&&!inCheck(B,p.c)){
+      const rt = st.rights;
+      const enemy=other(p.c);
+      if(rt[p.c+'k'] && !B[row][5]&&!B[row][6]
+        && B[row][7]&&B[row][7].t==='r'&&B[row][7].c===p.c
+        && !attacked(B,row,5,enemy)&&!attacked(B,row,6,enemy)){
+        push(row,6,{castle:'k'});
+      }
+      if(rt[p.c+'q'] && !B[row][3]&&!B[row][2]&&!B[row][1]
+        && B[row][0]&&B[row][0].t==='r'&&B[row][0].c===p.c
+        && !attacked(B,row,3,enemy)&&!attacked(B,row,2,enemy)){
+        push(row,2,{castle:'q'});
+      }
+    }
+  }else{
+    const rays = p.t==='r' ? [[-1,0],[1,0],[0,-1],[0,1]]
+              : p.t==='b' ? [[-1,-1],[-1,1],[1,-1],[1,1]]
+              : [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];
+    for(const[dr,dc]of rays){
+      let rr=r+dr,cc=c+dc;
+      while(inB(rr,cc)){
+        const q=B[rr][cc];
+        if(!q)push(rr,cc);
+        else{if(q.c!==p.c)push(rr,cc);break;}
+        rr+=dr;cc+=dc;
+      }
+    }
+  }
+  return out;
+}
+
+function cloneBoard(B){return B.map(row=>row.map(p=>p?{...p}:null));}
+
+function applyToBoard(B,m){
+  const p=B[m.from.r][m.from.c];
+  B[m.to.r][m.to.c]=p;
+  B[m.from.r][m.from.c]=null;
+  if(m.flags.ep){
+    B[m.from.r][m.to.c]=null;
+  }
+  if(m.flags.castle){
+    const row=m.to.r;
+    if(m.flags.castle==='k'){B[row][5]=B[row][7];B[row][7]=null;}
+    else{B[row][3]=B[row][0];B[row][0]=null;}
+  }
+  if(m.flags.promo){B[m.to.r][m.to.c]={t:'q',c:p.c};}
+}
+
+function legalMoves(st,color){
+  const out=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=st.board[r][c];
+    if(!p||p.c!==color)continue;
+    for(const m of pseudo(st.board,r,c,st)){
+      const B2=cloneBoard(st.board);
+      applyToBoard(B2,m);
+      if(!inCheck(B2,color))out.push(m);
+    }
+  }
+  return out;
+}
+
+/* ---------------- turn resolution ---------------- */
+function afterTurn(mover){
+  if(mover==='b')S.moveNo++;
+  const opp=other(mover);
+  S.turn=opp;
+  S.turnLeft=CFG.turnSeconds;   // 手番が移るたびに持ち時間をリセット(秒読み)
+  const oppMoves=legalMoves(S,opp);
+  if(oppMoves.length===0){
+    if(inCheck(S.board,opp)){
+      endGame(mover,'checkmate');
+      return;
+    }
+    // ステイルメイトでもパスにはしない。攻撃は合法手ではないので手番はそのまま渡る
+    log((opp==='w'?'YOU':'ENEMY')+' は指せる手がない。攻撃するしかない。');
+  }else if(inCheck(S.board,opp)){
+    log('チェック! '+(opp==='w'?'YOU':'ENEMY')+' のキングが危ない!');
+  }
+}
+
+function commitMove(m){
+  const p=S.board[m.from.r][m.from.c];
+  const target=S.board[m.to.r][m.to.c];
+  let capPts=0;
+  if(target)capPts=PTS[target.t];
+  else if(m.flags.ep)capPts=PTS.p;
+  applyToBoard(S.board,m);
+  S.captured[p.c]+=capPts;
+  if(p.t==='k'){S.rights[p.c+'k']=false;S.rights[p.c+'q']=false;}
+  if(!(S.board[7][0]&&S.board[7][0].t==='r'&&S.board[7][0].c==='w'))S.rights.wq=false;
+  if(!(S.board[7][7]&&S.board[7][7].t==='r'&&S.board[7][7].c==='w'))S.rights.wk=false;
+  if(!(S.board[0][0]&&S.board[0][0].t==='r'&&S.board[0][0].c==='b'))S.rights.bq=false;
+  if(!(S.board[0][7]&&S.board[0][7].t==='r'&&S.board[0][7].c==='b'))S.rights.bk=false;
+
+  S.ep = m.flags.double ? {r:(m.from.r+m.to.r)/2, c:m.from.c} : null;
+  S.lastMove={from:{...m.from},to:{...m.to}};
+
+  // キングを取ったら即決着(自分の LP コストより優先)
+  if(target&&target.t==='k'){
+    log((p.c==='w'?'YOU':'ENEMY')+' がキングを討ち取った!');
+    endGame(p.c,'kingcapture');
+    return;
+  }
+
+  S.lp[p.c]=Math.max(0,S.lp[p.c]-COST);   // 駒を動かすのも1手。自分の LP が減る
+  const st=S.stats[p.c];
+  st.moves++; st.lpSpent+=COST;
+  if(capPts>0)st.captures+=capPts;
+  if(inCheck(S.board,other(p.c)))st.checksGiven++;
+  bumpSeen();
+  recordPly(p.c,'move',0,{cap:capPts, check:inCheck(S.board,other(p.c))});
+  if(S.lp[p.c]<=0){
+    log((p.c==='w'?'YOU':'ENEMY')+' は指し続けてライフを使い果たした…');
+    endGame(other(p.c),'exhaust');
+    return;
+  }
+
+  if(capPts>0)log((p.c==='w'?'YOU':'ENEMY')+' が駒を取った(+'+capPts+'点)');
+  if(m.flags.promo)log('プロモーション: クイーンに昇格');
+  afterTurn(p.c);
+}
+
+/* ---------------- combat ---------------- */
+function attackBlockReason(p){
+  if(S.turn!==p)return '相手の手番';
+  return null;
+}
+/* 前列ボーナス(1/10単位)。自陣の最終段にいる駒は T(=×1.0)で、
+   1段前進するごとに FRONT_STEP ずつ増える(白は r が小さいほど前)。
+   その一撃だけの一時倍率で、基礎倍率は伸ばさない。 */
+function frontT(color,r){
+  return T + FRONT_STEP * (color==='w' ? 7-r : r);
+}
+const FRONT_MAX_T = frontT('w',0);   // 最前列(敵陣最終段)の値。ルール文言用
+
+// sacT の駒を捧げた後の基礎値(整数)。sacT=null なら現在値そのまま
+// (プレビューと実行で必ず同じ計算を通すための単一の入口)
+function powerAfterSac(p,sacT){
+  const pw=S.power[p];
+  if(sacT==='p')return {baseT:pw.baseT+PAWN_ADD, multT:pw.multT};
+  if(sacT&&SAC_M[sacT])
+    return {baseT:pw.baseT, multT:Math.floor((pw.multT*SAC_M[sacT] + M/2)/M)};
+  return {baseT:pw.baseT, multT:pw.multT};
+}
+// ダメージ(1/10単位)。整数のみで四捨五入するので誤差もブレも出ない
+function dmgT(p,sacT,fT){
+  const pw=powerAfterSac(p,sacT);
+  return Math.floor((pw.baseT*pw.multT*fT + T*M/2) / (T*M));
+}
+// sac = {t,r,c} を渡すとその駒を捧げた場合の値。null なら通常攻撃(前列ボーナス無し)
+function attackDmgT(p,sac){
+  return sac ? dmgT(p, sac.t, frontT(p,sac.r)) : dmgT(p, null, T);
+}
+// 捧げられる駒か。CFG に効果が定義されていない駒は捧げられない(キングも同様)
+function canSac(t){return t==='p' ? true : !!CFG.sacMult[t];}
+// 選択中の駒が捨て身に使えるなら {r,c,t} を返す(人間側=白のみ)
+function sacTarget(){
+  if(!S||S.over||S.paused)return null;
+  if(S.turn!=='w'||!sel)return null;
+  const p=S.board[sel.r][sel.c];
+  if(!p||p.c!=='w'||!canSac(p.t))return null;
+  return {r:sel.r,c:sel.c,t:p.t};
+}
+// at: {r,c} を渡すとその駒を犠牲にした捨て身アタックになる
+function tryAttack(p,at){
+  if(!S||S.over||S.paused)return;
+  const why=attackBlockReason(p);
+  if(why){log(why);return;}
+  let sacP=null;
+  if(at){
+    const q=S.board[at.r][at.c];
+    if(q&&q.c===p&&canSac(q.t))sacP=q; else at=null;
+  }
+  const def=other(p);
+  const fT  = sacP ? frontT(p,at.r) : T;              // 前列ボーナスは捨て身のみ
+  const dT  = dmgT(p, sacP?sacP.t:null, fT);
+  let grew='';
+  if(sacP){
+    // 捧げた駒は盤上から消え、その点数は相手の取得点になる。拳は恒久的に育つ
+    const before=S.power[p];
+    const after=powerAfterSac(p,sacP.t);
+    grew = sacP.t==='p'
+      ? TXT.base+' '+fmtT(before.baseT)+'→'+fmtT(after.baseT)
+      : TXT.mult+' ×'+fmtM(before.multT)+'→×'+fmtM(after.multT);
+    S.power[p]=after;
+    pwrGrow(p);
+    sacFx(at.r,at.c);
+    S.board[at.r][at.c]=null;
+    S.captured[def]+=PTS[sacP.t];
+    S.lastMove=null;
+  }
+  S.lp[def]=Math.max(0,S.lp[def]-dT);   // 攻撃 = 相手の LP を削る
+  S.lp[p]  =Math.max(0,S.lp[p]  -COST); // 攻撃も1手。自分の LP も減る
+  const stA=S.stats[p], stD=S.stats[def];
+  stA.attacks++; stA.lpSpent+=COST; stA.dmgDealt+=dT; stD.dmgTaken+=dT;
+  if(sacP){
+    stA.sacs++;
+    stA.sacList.push({t:sacP.t, pts:PTS[sacP.t], dT, front:fT});
+  }
+  bumpSeen();
+  recordPly(p, sacP?'sac':'attack', dT, {sacT:sacP?sacP.t:null, front:fT});
+  sel=null;selMoves=[];
+  shake();
+  lunge(p);
+  dmgPop(def,'-'+fmtT(dT));
+  flashBar(def);
+  const who=(p==='w'?'YOU':'ENEMY');
+  log(sacP
+    ? who+' の捨て身アタック! '+NAME_JA[sacP.t]+'を捧げて '+grew
+      +' / 前列×'+fmtT(fT)+' → 相手の LP -'+fmtT(dT)+'(相手に+'+PTS[sacP.t]+'点)'
+    : who+' の攻撃! 相手の LP -'+fmtT(dT));
+  // 拳が届いてから自分が力尽きる順。相打ちなら殴った側の勝ち
+  if(S.lp[def]<=0){endGame(p,'ko');renderBoard();return;}
+  if(S.lp[p]<=0){endGame(def,'exhaust');renderBoard();return;}
+  afterTurn(p);
+  renderBoard();
+}
+
+/* ---------------- AI: ChessBrain (v3から流用) ---------------- */
+const AI = {
+  color:'b',
+  depth:{easy:2, normal:3, hard:4},     // [T] 通常探索の深さ
+  qdepth:{easy:0, normal:6, hard:4},    // [T] 静止探索の深さ(0=無効)。取り合いの読み切り
+  tol:{easy:150, normal:25, hard:0},    // [T] 最善手からこの評価差以内をランダム採用(弱いほど大)
+  checkBonus:60,        // [T] 同程度の手なら「チェックを掛ける手」を選ぶ強さ
+  repeatPenalty:150,    // [T] 一度出た局面に戻る手を嫌う強さ(同じ動きの繰り返し防止)
+  loseThreshold:-150,
+  minLpToMove:12,       // [T] 自分の LP がこれ以下なら殴らず盤面で決めにいく
+  lpAtkThreshold:40,    // [T] 相手の LP がこれ以下なら LP 攻めを検討
+  panicTurns:3,         // [T] あと何手で KO されるなら「チェックで足止め」を最優先するか
+  raceSlack:1,          // [T] LP レースがこの手数差以内なら殴り合いに乗る
+  checkCost:350,        // [T] KO 圏内で「足止めのチェック」に払っていい駒損(1手稼ぐ対価)
+  matchBase:3.0,        // [T] 相手が育て始めた時、自分の基礎打力をここまでは付き合って上げる
+  investScoreCap:300,   // [T] 盤面評価がこれ以上(圧勝中)なら投資せず盤面で決めにいく
+  sacThreshold:-450,    // [T] 盤面評価がこれ以下なら重い駒も捧げる
+  sacMaxPts:3,          // [T] トドメ以外で捧げていい駒の点数上限(P/N/B)
+  maxBase:3.5,          // [T] 基礎打力がこれ以上ならポーン投資をやめる(上限は 1.0+8×pawnAdd)
+};
+
+// k: チェック放置(攻撃選択)でキングが取られ得るルールのため、キングにも探索上の価値を持たせる
+const VAL={p:100,n:320,b:330,r:500,q:900,k:20000};
+const PST={
+  p:[ 0,  0,  0,  0,  0,  0,  0,  0,
+     50, 50, 50, 50, 50, 50, 50, 50,
+     10, 10, 20, 30, 30, 20, 10, 10,
+      5,  5, 10, 25, 25, 10,  5,  5,
+      0,  0,  0, 20, 20,  0,  0,  0,
+      5, -5,-10,  0,  0,-10, -5,  5,
+      5, 10, 10,-20,-20, 10, 10,  5,
+      0,  0,  0,  0,  0,  0,  0,  0],
+  n:[-50,-40,-30,-30,-30,-30,-40,-50,
+     -40,-20,  0,  0,  0,  0,-20,-40,
+     -30,  0, 10, 15, 15, 10,  0,-30,
+     -30,  5, 15, 20, 20, 15,  5,-30,
+     -30,  0, 15, 20, 20, 15,  0,-30,
+     -30,  5, 10, 15, 15, 10,  5,-30,
+     -40,-20,  0,  5,  5,  0,-20,-40,
+     -50,-40,-30,-30,-30,-30,-40,-50],
+  b:[-20,-10,-10,-10,-10,-10,-10,-20,
+     -10,  0,  0,  0,  0,  0,  0,-10,
+     -10,  0,  5, 10, 10,  5,  0,-10,
+     -10,  5,  5, 10, 10,  5,  5,-10,
+     -10,  0, 10, 10, 10, 10,  0,-10,
+     -10, 10, 10, 10, 10, 10, 10,-10,
+     -10,  5,  0,  0,  0,  0,  5,-10,
+     -20,-10,-10,-10,-10,-10,-10,-20],
+  r:[  0,  0,  0,  0,  0,  0,  0,  0,
+       5, 10, 10, 10, 10, 10, 10,  5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+      -5,  0,  0,  0,  0,  0,  0, -5,
+       0,  0,  0,  5,  5,  0,  0,  0],
+  q:[-20,-10,-10, -5, -5,-10,-10,-20,
+     -10,  0,  0,  0,  0,  0,  0,-10,
+     -10,  0,  5,  5,  5,  5,  0,-10,
+      -5,  0,  5,  5,  5,  5,  0, -5,
+       0,  0,  5,  5,  5,  5,  0, -5,
+     -10,  5,  5,  5,  5,  5,  0,-10,
+     -10,  0,  5,  0,  0,  0,  0,-10,
+     -20,-10,-10, -5, -5,-10,-10,-20],
+  k:[-30,-40,-40,-50,-50,-40,-40,-30,
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -30,-40,-40,-50,-50,-40,-40,-30,
+     -20,-30,-30,-40,-40,-30,-30,-20,
+     -10,-20,-20,-20,-20,-20,-20,-10,
+      20, 20,  0,  0,  0,  0, 20, 20,
+      20, 30, 10,  0,  0, 10, 30, 20],
+};
+
+function evalBoard(B){
+  let s=0;
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=B[r][c]; if(!p)continue;
+    const v=VAL[p.t]+PST[p.t][p.c==='w' ? r*8+c : (7-r)*8+c];
+    s+=p.c==='w'?v:-v;
+  }
+  return s;
+}
+
+function simulate(st,m){
+  const ns={board:cloneBoard(st.board), ep:null, rights:{...st.rights}};
+  const p=ns.board[m.from.r][m.from.c];
+  applyToBoard(ns.board,m);
+  if(p.t==='k'){ns.rights[p.c+'k']=false;ns.rights[p.c+'q']=false;}
+  if(!(ns.board[7][0]&&ns.board[7][0].t==='r'&&ns.board[7][0].c==='w'))ns.rights.wq=false;
+  if(!(ns.board[7][7]&&ns.board[7][7].t==='r'&&ns.board[7][7].c==='w'))ns.rights.wk=false;
+  if(!(ns.board[0][0]&&ns.board[0][0].t==='r'&&ns.board[0][0].c==='b'))ns.rights.bq=false;
+  if(!(ns.board[0][7]&&ns.board[0][7].t==='r'&&ns.board[0][7].c==='b'))ns.rights.bk=false;
+  if(m.flags.double)ns.ep={r:(m.from.r+m.to.r)/2, c:m.from.c};
+  return ns;
+}
+
+function orderMoves(st,moves){
+  return moves.sort((a,b)=>{
+    const va=st.board[a.to.r][a.to.c]?VAL[st.board[a.to.r][a.to.c].t]:0;
+    const vb=st.board[b.to.r][b.to.c]?VAL[st.board[b.to.r][b.to.c].t]:0;
+    return vb-va;
+  });
+}
+
+const MATE=100000;
+
+/* 静止探索(quiescence)。取り合いが続いている間は通常の深さとは別枠で読み進め、
+   「取ったところで探索を打ち切ってしまう」水平線効果を防ぐ。
+   これが無いと、深さ2では NxP → PxN の取り返しが見えず、AI は
+   安全にポーンを取る手すら「損に見える」ため指さなくなる。 */
+function quiesce(st,color,alpha,beta,qd){
+  if(!findKing(st.board,color))return -(MATE+1);
+  const stand=(color==='w'?1:-1)*evalBoard(st.board);
+  if(qd<=0)return stand;
+  if(stand>=beta)return beta;
+  if(stand>alpha)alpha=stand;
+  const caps=legalMoves(st,color)
+    .filter(m=>st.board[m.to.r][m.to.c]||m.flags.ep||m.flags.promo);
+  orderMoves(st,caps);
+  for(const m of caps){
+    const v=-quiesce(simulate(st,m),other(color),-beta,-alpha,qd-1);
+    if(v>=beta)return beta;
+    if(v>alpha)alpha=v;
+  }
+  return alpha;
+}
+
+function negamax(st,color,depth,alpha,beta,qd){
+  // キングが既に取られていたら最悪スコア(キング捕獲ルール対応)
+  if(!findKing(st.board,color))return -(MATE+depth+1);
+  if(depth===0){
+    if(inCheck(st.board,color)&&legalMoves(st,color).length===0)return -MATE;
+    return qd>0 ? quiesce(st,color,alpha,beta,qd)
+                : (color==='w'?1:-1)*evalBoard(st.board);
+  }
+  const moves=legalMoves(st,color);
+  if(moves.length===0)return inCheck(st.board,color) ? -(MATE+depth) : 0;
+  orderMoves(st,moves);
+  let best=-Infinity;
+  for(const m of moves){
+    const v=-negamax(simulate(st,m),other(color),depth-1,-beta,-alpha,qd);
+    if(v>best)best=v;
+    if(best>alpha)alpha=best;
+    if(alpha>=beta)break;
+  }
+  return best;
+}
+
+// 局面の同一性キー(同じ動きの繰り返しを検出するため。手番は含めない)
+function boardKey(B){
+  let k='';
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=B[r][c];
+    k += p ? (p.c==='w'?p.t.toUpperCase():p.t) : '.';
+  }
+  return k;
+}
+
+function bestMove(st,color,depth,tol,qd){
+  const moves=orderMoves(st,legalMoves(st,color));
+  if(moves.length===0)return{move:null,score:inCheck(st.board,color)?-MATE:0};
+  let best=-Infinity, alpha=-Infinity;
+  const scored=[];
+  for(const m of moves){
+    const ns=simulate(st,m);
+    const v=-negamax(ns,other(color),depth-1,-Infinity,-alpha,qd||0);
+    scored.push({m,v,ns});
+    if(v>best)best=v;
+    alpha=Math.max(alpha,best-tol-1);
+  }
+  // ここまでの v は「純粋なチェスの評価」。tol 以内の手だけを候補に残してから、
+  // このゲーム固有の事情で優劣を付ける(候補外の手は評価が不正確なので触らない)
+  const cand=scored.filter(s=>s.v>=best-tol);
+  for(const s of cand){
+    s.adj=s.v;
+    // チェックを掛ける手を優先: チェック中の相手は殴れない(殴ればキングを取られる)ため、
+    // 「相手の攻撃の手番を1回奪う」効果がある
+    if(inCheck(s.ns.board,other(color)))s.adj+=AI.checkBonus;
+    // 一度出た局面に戻る手を嫌う(ナイトを往復させるような無意味な繰り返しの防止)
+    if(st.seen)s.adj-=AI.repeatPenalty*(st.seen[boardKey(s.ns.board)]||0);
+  }
+  let top=-Infinity;
+  for(const s of cand)if(s.adj>top)top=s.adj;
+  const finals=cand.filter(s=>s.adj>=top-1);
+  return{move:finals[Math.floor(Math.random()*finals.length)].m, score:best};
+}
+
+/* ---------------- AI: FightBrain ---------------- */
+// 捧げられる駒の一覧。捧げると自玉がチェックになる駒(利きを塞いでいる駒)は除く
+function aiSacOptions(){
+  const out=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const p=S.board[r][c];
+    if(!p||p.c!==AI.color||!canSac(p.t))continue;
+    const B2=cloneBoard(S.board); B2[r][c]=null;
+    if(inCheck(B2,AI.color))continue;
+    // dT は前列ボーナス込みの実ダメージ。pst が低い駒 = 遊んでいる駒
+    out.push({r,c,t:p.t,dT:attackDmgT(AI.color,{t:p.t,r,c}),
+              pst:PST[p.t][AI.color==='w' ? r*8+c : (7-r)*8+c]});
+  }
+  return out;
+}
+// その手を指したら相手にチェックが掛かるか
+function givesCheck(st,m){
+  const B2=cloneBoard(st.board);
+  const p=B2[m.from.r][m.from.c];
+  applyToBoard(B2,m);
+  return inCheck(B2,other(p.c));
+}
+/* KO 圏内で使う「足止めのチェック」を能動的に探す。
+   チェック中の相手は殴れない(殴ればキングを取られる)ので、
+   チェックを掛けること自体が「相手の攻撃1回分を防ぐ」価値を持つ。
+   そのため多少の駒損(minScore まで)は許容して探す。 */
+function bestCheckMove(color,depth,qd,minScore){
+  const checks=legalMoves(S,color).filter(m=>givesCheck(S,m));
+  if(!checks.length)return null;
+  let best=null,bv=-Infinity;
+  for(const m of checks){
+    const v=-negamax(simulate(S,m),other(color),depth-1,-Infinity,Infinity,qd);
+    if(v>bv){bv=v;best=m;}
+  }
+  return bv>=minScore ? best : null;
+}
+// 何をするかを決めるだけ(盤面は動かさない)。重い探索はここに集約されている
+function aiDecide(){
+  if(!S||S.over||S.paused||S.turn!==AI.color)return null;
+  const lvl=S.mode;
+  const res=bestMove(S,AI.color,AI.depth[lvl],AI.tol[lvl],AI.qdepth[lvl]);
+  const me=AI.color, opp=other(me);
+  const myLp=S.lp[me], oppLp=S.lp[opp];
+  const dT=attackDmgT(me,null);
+  const oppDT=attackDmgT(opp,null);
+
+  /* --- LP レースの見積もり(v6.1) ---
+     互いに殴り合った場合の決着手数。相手は自分の手番コスト COST も払うので、
+     1手あたり (パンチ + COST) ずつ減っていく。
+     「殴られること」を勘定に入れるのはここ。
+     自分側はポーンを1枚投資した後の打力で見積もる(丸腰のままでは
+     レースに参加できないので、投資込みで勝てるかを判断する)。 */
+  const projDT=Math.max(dT, dmgT(me,'p',T));
+  const turnsToLose=Math.ceil(myLp /(oppDT +COST));
+  const turnsToWin =Math.ceil(oppLp/(projDT+COST));
+  const inDanger=turnsToLose<=AI.panicTurns;
+  // 相手が駒を捧げて拳を育て始めた = 殴り合いを挑まれている
+  const oppInvested=S.power[opp].baseT>BASE0||S.power[opp].multT>MULT0;
+
+  let doAtk=false, sac=null, guard=null;
+  if(!attackBlockReason(me)){
+    const sacs=aiSacOptions();
+    if(oppLp<=dT)doAtk=true;                                    // 通常パンチでトドメ
+    else if(!inCheck(S.board,me)){             // チェック中の攻撃は自殺行為
+      // 捧げればトドメが届くなら、届く中で一番安い駒を投げる
+      const finisher=sacs.filter(x=>x.dT>=oppLp)
+        .sort((a,b)=>PTS[a.t]-PTS[b.t]||a.dT-b.dT)[0];
+      if(finisher){doAtk=true;sac=finisher;}
+      // KO 圏内に踏み込まれたら、殴り返すよりチェックを掛けて相手の1手を奪いにいく
+      else if(inDanger &&
+              (guard=bestCheckMove(me,AI.depth[lvl],AI.qdepth[lvl],res.score-AI.checkCost))){
+        doAtk=false;
+      }
+      else{
+        // 前列ボーナスがあるので、同じポーンなら前に出ている(=今の一撃が重い)方を選ぶ
+        const pawn=sacs.filter(x=>x.t==='p').sort((a,b)=>b.dT-a.dT||a.pst-b.pst)[0];
+        if(res.score<=AI.loseThreshold && myLp>AI.minLpToMove*T)
+          doAtk=true;                                           // 負けかけたら暴力
+        else if(oppLp<=AI.lpAtkThreshold*T && myLp>oppLp && res.score<200)
+          doAtk=true;                                           // LP 攻め
+        else if(oppInvested && turnsToWin<=turnsToLose+AI.raceSlack && res.score<200)
+          doAtk=true;                                           // 殴り合いを挑まれ、勝てる見込みがある
+        else if(oppInvested && pawn && S.power[me].baseT<AI.matchBase*T
+                && res.score<AI.investScoreCap){
+          // 相手が拳を育て始めたのに自分が丸腰。レースは拳が無いと参加すらできないので、
+          // 盤面を圧倒できていない限り、遊んでいるポーンを先に投資しておく
+          doAtk=true; sac=pawn;
+        }
+        if(doAtk&&!sac){
+          // 殴ると決めたなら拳を育てる。まずは安いポーン投資、絶望的なら軽い駒も捧げる
+          if(pawn && S.power[me].baseT<AI.maxBase*T)sac=pawn;
+          else if(res.score<=AI.sacThreshold){
+            sac=sacs.filter(x=>PTS[x.t]<=AI.sacMaxPts)
+              .sort((a,b)=>PTS[a.t]-PTS[b.t]||b.dT-a.dT)[0]||null;
+          }
+        }
+      }
+    }
+  }
+  return {atk:doAtk, sac, move:guard||res.move};
+}
+
+// 決めた行動を実行する
+function aiApply(dec){
+  if(!dec||!S||S.over||S.paused||S.turn!==AI.color)return;
+  const me=AI.color;
+  if(dec.atk){tryAttack(me, dec.sac?{r:dec.sac.r,c:dec.sac.c}:null);return;}
+  if(dec.move){commitMove(dec.move);renderBoard();return;}
+  // 指せる手が無い(ステイルメイト)。LP制では「殴る」という手が必ず残っている
+  tryAttack(me,null);
+}
+function aiAct(){ aiApply(aiDecide()); }
+
+function maybeAI(){
+  if(!S||S.over||S.paused||S.turn!==AI.color||aiPending)return;
+  aiPending=true;
+  S.aiThinking=true;
+  // 即答されると殴られた実感が湧かないので、必ず CFG.aiDelay 以上ためてから指す。
+  // 探索はこの待ち時間の「中で」走らせ、待ち時間と思考時間を二重に取らない
+  //(つよい = 深さ4 は1秒近く掛かるため、単純に足すと4秒待たされることになる)
+  const wait=CFG.aiDelay + Math.random()*CFG.aiDelayJitter;
+  const t0=performance.now();
+  setTimeout(()=>{                       // 「思考中」を1度描画させてから探索に入る
+    const dec=aiDecide();
+    const rest=Math.max(0, wait-(performance.now()-t0));
+    setTimeout(()=>{
+      aiPending=false; if(S)S.aiThinking=false;
+      aiApply(dec);
+    }, rest);
+  }, 60);
+}
+
+/* ---------------- 戦績の記録(リザルト分析の材料) ---------------- */
+function blankStats(){
+  return {moves:0, attacks:0, sacs:0, timeouts:0, captures:0,
+          dmgDealt:0, dmgTaken:0, lpSpent:0,
+          sacList:[],            // 捧げた駒 {t, pts, dT, front}
+          checksGiven:0};
+}
+// kind: start / move / attack / sac / timeout
+// ev = その時点の盤面評価(正=白が優勢)。捨て身で盤面がどう崩れたかを後から追える
+function recordPly(actor,kind,dT,extra){
+  if(!S||!S.hist)return;
+  S.hist.push({no:S.hist.length, actor, kind, dT,
+               lpW:S.lp.w, lpB:S.lp.b, ev:evalBoard(S.board), ...(extra||{})});
+}
+function bumpSeen(){
+  if(!S||!S.seen)return;
+  const k=boardKey(S.board);
+  S.seen[k]=(S.seen[k]||0)+1;
+}
+
+/* ---------------- game state ---------------- */
+function newGame(mode){
+  S={
+    board:initialBoard(),
+    turn:'w',
+    ep:null,
+    rights:{wk:true,wq:true,bk:true,bq:true},
+    lp:{w:LP0,b:LP0},
+    turnLeft:CFG.turnSeconds,
+    captured:{w:0,b:0},
+    // 拳の育ち具合(捨て身で恒久的に伸びる)
+    power:{w:{baseT:BASE0,multT:MULT0},
+           b:{baseT:BASE0,multT:MULT0}},
+    lastMove:null,
+    moveNo:1,
+    mode:mode,
+    over:false,
+    paused:false,
+    aiThinking:false,
+    // 出現した局面の回数。AI が同じ動きを繰り返さないための判定に使う
+    seen:{},
+    // 1手ごとの記録。リザルトの戦績分析はすべてここから作る
+    hist:[],
+    stats:{w:blankStats(), b:blankStats()},
+  };
+  S.seen[boardKey(S.board)]=1;
+  recordPly(null,'start',0,null);
+  sel=null;selMoves=[];aiPending=false;
+  document.getElementById('resultOverlay').style.display='none';
+  log('ゴング! YOU(白)の手番から開始。駒を選んで攻撃すると捨て身アタック。');
+  renderBoard();
+  if(tickTimer)clearInterval(tickTimer);
+  tickTimer=setInterval(tick,100);
+  if(!newGame.hudStarted){newGame.hudStarted=true;requestAnimationFrame(hud);}
+}
+
+function endGame(winner,how){
+  if(S.over)return;
+  S.over=true;
+  const youWin = winner==='w';
+  const t=document.getElementById('resultTitle');
+  t.textContent = youWin?'YOU WIN':'YOU LOSE';
+  t.style.color = youWin?'var(--blue)':'var(--red)';
+  document.getElementById('resultSub').textContent =
+    {ko: youWin?'相手のライフを削り切った(KO)':'ライフを削り切られた(KO負け)',
+     exhaust: youWin?'相手が手を使い果たした':'手を使い果たしてライフ切れ…',
+     checkmate: youWin?'チェックメイト勝ち':'チェックメイト負け',
+     kingcapture: youWin?'キングを討ち取った!':'キングを取られた…'}[how];
+  S.result={winner,how};
+  buildResult(winner,how);
+  setTimeout(()=>{
+    const ov=document.getElementById('resultOverlay');
+    ov.style.display='flex'; ov.scrollTop=0;
+  },700);
+}
+
+/* ================= リザルト分析 =================
+   S.hist(1手ごとの記録)と S.stats(集計)だけから作る。
+   「なぜ勝ったか / なぜ負けたか」を本人が言語化できることを目的にしている。 */
+function buildResult(winner,how){
+  renderFinalBoard(winner,how);
+  renderStatTable();
+  renderLpChart();
+  renderEvalChart();
+  renderVerdict(winner,how);
+}
+
+// 決着図。チェックメイトなら詰んだキング、キング捕獲ならその地点を赤く示す
+function renderFinalBoard(winner,how){
+  const el=document.getElementById('finalBoard');
+  el.innerHTML='';
+  let mark=null;
+  if(how==='checkmate'){
+    const k=findKing(S.board,other(winner));
+    if(k)mark=k;
+  }else if(how==='kingcapture'&&S.lastMove){
+    mark=S.lastMove.to;
+  }
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const d=document.createElement('div');
+    d.className='fsq '+(((r+c)%2===0)?'light':'dark');
+    const p=S.board[r][c];
+    if(p){
+      const key='pc_'+p.c+'_'+p.t;
+      if(Assets.ok[key]){
+        const im=document.createElement('img'); im.src=Assets.ok[key]; d.appendChild(im);
+      }else{
+        const s=document.createElement('span');
+        s.className='pc '+p.c; s.textContent=GLYPH[p.c][p.t]; d.appendChild(s);
+      }
+    }
+    if(S.lastMove&&S.lastMove.to.r===r&&S.lastMove.to.c===c)d.classList.add('last');
+    if(mark&&mark.r===r&&mark.c===c)d.classList.add('mate');
+    el.appendChild(d);
+  }
+  document.getElementById('finalNote').textContent=
+    {checkmate:'— 詰んだキングを赤で表示',
+     kingcapture:'— キングが取られた地点',
+     ko:'— KO時点の盤面',
+     exhaust:'— ライフが尽きた時点の盤面'}[how]||'';
+}
+
+// LP推移。両者の折れ線と、最大の一撃をマーカーで示す
+function renderLpChart(){
+  const h=S.hist, n=h.length;
+  const W=300,H=100,pad=6;
+  const X=i=>pad+(W-pad*2)*(n<2?0:i/(n-1));
+  const Y=v=>pad+(H-pad*2)*(1-Math.max(0,v)/LP0);
+  const line=k=>h.map((p,i)=>X(i)+','+Y(p[k])).join(' ');
+  // 最大の一撃(与ダメージが最大だった手)を両者について探す
+  const peak=c=>h.filter(p=>p.actor===c&&p.dT>0).sort((a,b)=>b.dT-a.dT)[0];
+  const pw=peak('w'), pb=peak('b');
+  const dot=(p,col)=>!p?'':
+    `<circle cx="${X(p.no)}" cy="${Y(p.actor==='w'?p.lpB:p.lpW)}" r="3.5"
+      fill="${col}" stroke="#0b0910" stroke-width="1"/>`;
+  document.getElementById('lpchart').innerHTML=
+   `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <line x1="${pad}" y1="${Y(LP0/2)}" x2="${W-pad}" y2="${Y(LP0/2)}"
+            stroke="#2a2438" stroke-width="1" stroke-dasharray="3 3"/>
+      <line x1="${pad}" y1="${Y(0)}" x2="${W-pad}" y2="${Y(0)}" stroke="#3d3652" stroke-width="1"/>
+      <polyline points="${line('lpB')}" fill="none" stroke="#e8474f" stroke-width="2"
+                stroke-linejoin="round"/>
+      <polyline points="${line('lpW')}" fill="none" stroke="#4f9cf7" stroke-width="2"
+                stroke-linejoin="round"/>
+      ${dot(pw,'#4f9cf7')}${dot(pb,'#e8474f')}
+    </svg>`;
+}
+
+/* 局面推移。中央線より上 = プレイヤー(白)が盤面で優勢。
+   捨て身で駒を失うと必ず下に折れるので、「どこで盤面を売って拳を買ったか」が一目で分かる。
+   ライフ推移と並べて見ると、盤面と LP のどちらで勝負していたかが読める。 */
+function renderEvalChart(){
+  const h=S.hist, n=h.length;
+  const W=300,H=100,pad=6;
+  let max=600;                                   // 小さな差でグラフが暴れないよう下限を設ける
+  for(const p of h)max=Math.max(max,Math.abs(p.ev));
+  const X=i=>pad+(W-pad*2)*(n<2?0:i/(n-1));
+  const Y=v=>pad+(H-pad*2)*(1-(v/max+1)/2);
+  const mid=Y(0);
+  const line=h.map((p,i)=>X(i)+','+Y(p.ev)).join(' ');
+  // 折れ線から中央線まで塗る。塗りは中央で青(上)/赤(下)に切り替わるグラデーション
+  const area=`M ${X(0)},${mid} L `+line+` L ${X(n-1)},${mid} Z`;
+  // プレイヤーの捨て身の地点に菱形マーカー
+  const sacs=h.filter(p=>p.actor==='w'&&p.kind==='sac')
+    .map(p=>`<rect x="${X(p.no)-3}" y="${Y(p.ev)-3}" width="6" height="6" fill="#eec55f"
+              stroke="#0b0910" stroke-width="1" transform="rotate(45 ${X(p.no)} ${Y(p.ev)})"/>`)
+    .join('');
+  document.getElementById('evchart').innerHTML=
+   `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="evg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H}">
+          <stop offset="0"   stop-color="#4f9cf7" stop-opacity=".42"/>
+          <stop offset="0.5" stop-color="#4f9cf7" stop-opacity=".42"/>
+          <stop offset="0.5" stop-color="#e8474f" stop-opacity=".42"/>
+          <stop offset="1"   stop-color="#e8474f" stop-opacity=".42"/>
+        </linearGradient>
+      </defs>
+      <path d="${area}" fill="url(#evg)"/>
+      <line x1="${pad}" y1="${mid}" x2="${W-pad}" y2="${mid}"
+            stroke="#6b6484" stroke-width="1" stroke-dasharray="3 3"/>
+      <polyline points="${line}" fill="none" stroke="#efe6d5" stroke-width="1.6"
+                stroke-linejoin="round"/>
+      ${sacs}
+    </svg>`;
+}
+
+function renderVerdict(winner,how){
+  const you=winner==='w';
+  const W=S.stats.w, B=S.stats.b;
+  const v=[];
+  const add=(kind,text)=>v.push({kind,text});
+  const plies=S.hist.length-1;
+
+  // 1. 決着そのものの説明
+  if(how==='ko')
+    add(you?'good':'bad', you
+      ? `<b>${plies}手</b>で相手のライフを削り切りました。与えたダメージの合計は <b>${fmtT(W.dmgDealt)}</b>。`
+      : `<b>${plies}手</b>でライフを削り切られました。受けたダメージの合計は <b>${fmtT(W.dmgTaken)}</b>。`);
+  else if(how==='exhaust')
+    add(you?'good':'bad', you
+      ? '相手が手数を使い切りました。1手ごとに LP が減るので、決めきれないと自滅します。'
+      : '<b>手数そのものを使い果たしました。</b>殴られたのではなく、指し続けたことで LP が尽きています。決着を急ぐ必要がありました。');
+  else if(how==='checkmate')
+    add(you?'good':'bad', you
+      ? `盤上で詰ませました。LP は <b>${fmtT(S.lp.w)}</b> 残っています。`
+      : `盤上で詰まされました。LP は <b>${fmtT(S.lp.w)}</b> 残っており、<b>殴り合いなら間に合った可能性</b>があります。`);
+  else if(how==='kingcapture')
+    add(you?'good':'bad', you
+      ? 'チェックを放置した相手のキングを討ち取りました。'
+      : '<b>チェック中に攻撃を選んだためキングを取られました。</b>チェック中は必ず受けてください。');
+
+  // 2. ダメージ収支
+  if(W.dmgDealt||W.dmgTaken){
+    const diff=W.dmgDealt-W.dmgTaken;
+    add(diff>=0?'good':'bad',
+      `殴り合いの収支: 与 <b>${fmtT(W.dmgDealt)}</b> / 被 <b>${fmtT(W.dmgTaken)}</b>`
+      +`(差 ${diff>=0?'+':''}${fmtT(diff)})`);
+  }
+
+  // 3. 拳への投資が回収できたか
+  if(W.sacs>0){
+    const pts=W.sacList.reduce((a,x)=>a+x.pts,0);
+    const eff=pts?(W.dmgDealt/T/pts):0;   // dmgDealt は 1/10 単位なので T で割ってから
+    add(eff>=3?'good':'', `捧げた駒 <b>${pts}点</b> → 与ダメージ <b>${fmtT(W.dmgDealt)}</b>`
+      +`(1点あたり <b>${eff.toFixed(1)}</b>)。`
+      +(eff<3?' 投資に対して回収できていません。もっと殴る回数を増やすか、捧げる駒を絞るべきでした。':''));
+    // 前列ボーナスを活かせたか
+    const avgF=W.sacList.reduce((a,x)=>a+x.front,0)/W.sacList.length;
+    if(avgF<12)
+      add('bad', `捨て身の平均<b>前列ボーナスが ×${(avgF/T).toFixed(1)}</b> と低いままです。`
+        +`駒を1段前に出してから捧げるだけで、その一撃が10%ずつ重くなります。`);
+    else
+      add('good', `捨て身の平均前列ボーナスは <b>×${(avgF/T).toFixed(1)}</b>。前に出た駒をうまく燃料にできています。`);
+  }else if(!you){
+    add('bad','<b>今回あなたは1度も駒を捧げていません。</b>'
+      +'拳は 1.0 のままなので、殴っても自分の手番コストと相殺されて0です。'
+      +'ポーンを1枚捧てるだけで打力は 1.5 になります。');
+  }
+
+  // 4. 最大の一撃
+  const big=S.hist.filter(p=>p.actor==='w'&&p.dT>0).sort((a,b)=>b.dT-a.dT)[0];
+  if(big)add('', `最大の一撃は <b>${big.no}手目</b> の <b>${fmtT(big.dT)}</b>`
+    +(big.sacT?`(${NAME_JA[big.sacT]}を捧げて 前列×${fmtT(big.front)})`:'(通常攻撃)')+'。');
+
+  // 5. 時間切れの損失
+  if(W.timeouts>0)
+    add('bad', `<b>時間切れで ${W.timeouts}手を失いました</b>(LP -${fmtT(W.timeouts*COST)})。`
+      +`何もせずに手番を捨てているので、まるまる損です。`);
+
+  // 6. 相手の戦い方(次に何が来るかを知るため)
+  const bp=S.power.b;
+  if(bp.baseT>BASE0||bp.multT>MULT0)
+    add('', `相手は拳を <b>${fmtT(bp.baseT)} × ×${fmtM(bp.multT)}</b> まで育て、`
+      +`<b>${B.sacs}回</b>の捨て身で <b>${fmtT(B.dmgDealt)}</b> 削ってきました。`);
+  else if(B.attacks>0)
+    add('', `相手は拳を育てずに <b>${B.attacks}回</b>殴ってきました(合計 ${fmtT(B.dmgDealt)})。`);
+  else
+    add('', '相手は一度も殴らず、盤上だけで戦ってきました。');
+
+  // 7. 負けた時は次の一手を提案する
+  if(!you){
+    if(how==='checkmate'||how==='kingcapture')
+      add('', '<b>次はこうしてみる:</b> 盤面で押されていると感じたら、'
+        +'遊んでいるポーンを捧げて拳を育て、LPレースに持ち込む。');
+    else if(W.sacs>0&&W.dmgDealt<LP0/2)
+      add('', '<b>次はこうしてみる:</b> 駒を捧げたなら、殴り切るまで攻撃を続ける。'
+        +'途中で盤面に戻ると、駒だけ失って何も得られません。');
+    else
+      add('', '<b>次はこうしてみる:</b> ルークやクイーンは倍率が掛け算なので、'
+        +'ポーンで打力を上げてから捧げると伸びが変わります。前に出してから捧げればさらに上乗せ。');
+  }
+
+  document.getElementById('verdict').innerHTML=
+    v.map(x=>`<li class="${x.kind}">${x.text}</li>`).join('');
+}
+
+function renderStatTable(){
+  const W=S.stats.w, B=S.stats.b;
+  const punch=c=>fmtT(attackDmgT(c,null));
+  const sacTxt=c=>{
+    const l=S.stats[c].sacList;
+    if(!l.length)return '—';
+    const g={};
+    for(const s of l)g[s.t]=(g[s.t]||0)+1;
+    return Object.keys(g).map(t=>GLYPH.w[t]+'×'+g[t]).join(' ');
+  };
+  const row=(lbl,a,b,hi)=>`<tr class="${hi?'hi':''}">`
+    +`<td class="v you">${a}</td><td class="lbl">${lbl}</td><td class="v enemy">${b}</td></tr>`;
+  document.getElementById('statTable').innerHTML=
+    `<tr><th>YOU</th><th></th><th>ENEMY</th></tr>`
+    +row('残りライフ', fmtT(S.lp.w), fmtT(S.lp.b), true)
+    +row('与えたダメージ', fmtT(W.dmgDealt), fmtT(B.dmgDealt), true)
+    +row('最終的な拳', punch('w'), punch('b'))
+    +row('基礎打力 / 倍率', fmtT(S.power.w.baseT)+' / ×'+fmtM(S.power.w.multT),
+                          fmtT(S.power.b.baseT)+' / ×'+fmtM(S.power.b.multT))
+    +row('駒を動かした', W.moves, B.moves)
+    +row('攻撃した', W.attacks, B.attacks)
+    +row('うち捨て身', W.sacs, B.sacs)
+    +`<tr><td class="sacline">${sacTxt('w')}</td><td class="lbl">捧げた駒</td>`
+    +`<td class="sacline">${sacTxt('b')}</td></tr>`
+    +row('チェックを掛けた', W.checksGiven, B.checksGiven)
+    +row('取った駒の点数', S.captured.w, S.captured.b)
+    +row('時間切れ', W.timeouts, B.timeouts);
+}
+
+/* ---------------- turn timer ----------------
+   持ち時間は「1手あたり CFG.turnSeconds 秒」の秒読み。切れても手番が飛ぶだけで、
+   失うのは通常の1手と同じ CFG.moveCost 分の LP。何もできない分だけ純粋に損。 */
+function tick(){
+  if(!S||S.over||S.paused)return;
+  S.turnLeft-=0.1;
+  if(S.turnLeft>0)return;
+  const p=S.turn;
+  S.turnLeft=CFG.turnSeconds;
+  S.lp[p]=Math.max(0,S.lp[p]-COST);
+  sel=null;selMoves=[];
+  S.stats[p].timeouts++; S.stats[p].lpSpent+=COST;
+  bumpSeen();
+  recordPly(p,'timeout',0,null);
+  const who=(p==='w'?'YOU':'ENEMY');
+  log(who+' 手番の時間切れ! 何もできずに LP -'+fmtT(COST));
+  skipBanner(p);   // 見逃されないよう画面中央に大きく出す
+  flashBar(p);
+  if(S.lp[p]<=0){endGame(other(p),'exhaust');renderBoard();return;}
+  afterTurn(p);
+  renderBoard();
+}
+// 時間切れで1手飛んだことを、ログではなく画面中央で明示する
+function skipBanner(p){
+  const host=document.getElementById('app');
+  const el=document.createElement('div');
+  el.className='skipbanner';
+  el.innerHTML='<b>TIME UP</b>'
+    +'<span>'+(p==='w'?'あなた':'相手')+'の1手がスキップされました</span>'
+    +'<i>LP -'+fmtT(COST)+'</i>';
+  host.appendChild(el);
+  setTimeout(()=>el.remove(),1900);
+}
+
+/* ---------------- board interaction ---------------- */
+function onSquare(r,c){
+  if(!S||S.over||S.paused)return;
+  if(S.turn===AI.color)return;
+  const mover=S.turn;
+  const p=S.board[r][c];
+  if(sel){
+    if(sel.r===r&&sel.c===c){          // 同じ駒をもう一度 → 選択解除(捨て身の取り消し)
+      sel=null;selMoves=[];
+      renderBoard();
+      return;
+    }
+    const m=selMoves.find(m=>m.to.r===r&&m.to.c===c);
+    if(m){
+      sel=null;selMoves=[];
+      commitMove(m);
+      renderBoard();
+      return;
+    }
+  }
+  if(p&&p.c===mover){
+    sel={r,c};
+    selMoves=legalMoves(S,mover).filter(m=>m.from.r===r&&m.from.c===c);
+    if(!canSac(p.t))log(NAME_JA[p.t]+'は捧げられない。攻撃ボタンは通常のパンチ。');
+    else log(NAME_JA[p.t]+'を選択中。攻撃ボタンで捧げると'+sacEffectText(p.t)
+      +' / 前列ボーナス ×'+fmtT(frontT(mover,r))+'(この駒は失われる)。');
+  }else{
+    sel=null;selMoves=[];
+  }
+  renderBoard();
+}
+
+/* ---------------- rendering ---------------- */
+const boardEl=document.getElementById('board');
+(function initLabels(){
+  const ranks=document.getElementById('ranks');
+  for(let i=8;i>=1;i--){const s=document.createElement('span');s.textContent=i;ranks.appendChild(s);}
+  const files=document.getElementById('files');
+  for(const f of ['A','B','C','D','E','F','G','H']){const s=document.createElement('span');s.textContent=f;files.appendChild(s);}
+})();
+
+function renderBoard(){
+  if(!S)return;
+  boardEl.innerHTML='';
+  // チェック中(=取られる危険がある)キングを両陣営分マーク
+  const dangerKings=[];
+  for(const col of ['w','b']){
+    if(inCheck(S.board,col)){
+      const k=findKing(S.board,col);
+      if(k)dangerKings.push(k);
+    }
+  }
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const d=document.createElement('div');
+    d.className='sq '+(((r+c)%2===0)?'light':'dark');
+    const p=S.board[r][c];
+    if(p){
+      const key='pc_'+p.c+'_'+p.t;
+      if(Assets.ok[key]){
+        const im=document.createElement('img');
+        im.className='pcimg';
+        im.src=Assets.ok[key];
+        d.appendChild(im);
+      }else{
+        const s=document.createElement('span');
+        s.className='pc '+p.c;
+        s.textContent=GLYPH[p.c][p.t];
+        d.appendChild(s);
+      }
+    }
+    if(sel&&sel.r===r&&sel.c===c){
+      d.classList.add('sel');
+      if(p&&p.c===S.turn&&p.t!=='k'&&S.turn==='w')d.classList.add('sacready');
+    }
+    else if(S.lastMove&&((S.lastMove.to.r===r&&S.lastMove.to.c===c)))d.classList.add('last');
+    const mv=selMoves.find(m=>m.to.r===r&&m.to.c===c);
+    if(mv)d.classList.add(S.board[r][c]||mv.flags.ep?'cap':'mv');
+    if(dangerKings.some(k=>k.r===r&&k.c===c))d.classList.add('chk');
+    d.addEventListener('pointerdown',()=>onSquare(r,c));
+    boardEl.appendChild(d);
+  }
+  maybeAI();
+}
+
+/* 表示はすべて小数第1位まで。fmtT は 1/10 単位、fmtM は 1/10000 単位の整数を受ける */
+function fmtT(v){return (v/T).toFixed(1);}
+function fmtM(v){return (v/M).toFixed(1);}
+function fmtNum(v){return Number.isInteger(v)?String(v):String(parseFloat(v.toFixed(2)));}
+function fmtMult(v){return v.toFixed(1);}
+
+/* ---------------- 文言生成(CFG/AI/PTS が唯一の情報源) ---------------- */
+const TXT={atkTitle:'攻撃する（ダメージ計算）', base:'基礎打力', mult:'基礎倍率', front:'前列ボーナス'};
+// その駒を捧げた時に何が伸びるか。ラベル・ログ・ヒントで共通に使う
+function sacEffectText(t){
+  return t==='p' ? TXT.base+' +'+fmtNum(CFG.pawnAdd)
+                 : TXT.mult+' ×'+fmtMult(CFG.sacMult[t]);
+}
+// 捧げられる駒の一覧。倍率が同じ駒はグリフをまとめて1項目にする
+function sacListText(){
+  const g=new Map();
+  for(const t of Object.keys(CFG.sacMult)){
+    const k=fmtMult(CFG.sacMult[t]);
+    g.set(k,(g.get(k)||'')+GLYPH.w[t]);
+  }
+  return [...g].map(([k,v])=>v+'×'+k).join(' ');
+}
+// 対局開始前でも使える初期ダメージ(S に依存しない)
+function initialDmg(){return fmtT(Math.floor((BASE0*MULT0*T + T*M/2)/(T*M)));}
+function legendHTML(){
+  return Object.keys(PTS).filter(t=>t!=='k').map(t=>
+    '<span class="lg"><span class="g">'+GLYPH.b[t]+'</span>'+
+    '<span class="v">'+PTS[t]+'</span></span>').join('');
+}
+function ruleStartHTML(){return `
+  <b>ライフポイント(LP)</b>は各<b>${fmtNum(CFG.lpStart)}</b>。<b>1手ごとに自分の LP が
+  ${fmtNum(CFG.moveCost)} 減る</b>(移動・攻撃・時間切れすべて共通)。<br>
+  1手の持ち時間は<b>${fmtNum(CFG.turnSeconds)}秒</b>。切れると<b>何もできずに LP だけ
+  ${fmtNum(CFG.moveCost)} 減って</b>手番が移る。<br>
+  手番の行動は3択: <b>駒を動かす</b> / <b>攻撃する</b> / <b>捨て身アタック</b>(すべて1手扱い)。<br>
+  攻撃 = <b>基礎打力 × 基礎倍率 × 前列ボーナス</b> だけ<b>相手の</b> LP を削る。
+  拳は<b>${fmtNum(CFG.baseDmg)} × ${fmtMult(CFG.baseMult)} = ${initialDmg()}</b>から始まる。<br>
+  <b>捨て身アタック</b>(自分の駒を選んで攻撃)で駒を捧げると、その分だけ<b>拳が恒久的に育つ</b>:<br>
+  　<b>ポーン</b> → 基礎打力 <b>+${fmtNum(CFG.pawnAdd)}</b>(足し算) /
+  <b>その他の駒</b> → 基礎倍率に<b>掛け算</b>(${sacListText()})。キングは捧げられない。<br>
+  <b>前列ボーナス</b>: 捧げた駒が<b>前に出ているほどその一撃だけ重くなる</b>。
+  自陣の最終段が<b>×1.0</b>で、1段進むごとに<b>+${fmtNum(CFG.frontStep)}</b>
+  (最前列で<b>×${fmtT(FRONT_MAX_T)}</b>)。通常攻撃には付かない。<br>
+  捧げた駒は盤上から消え、<b>点数は相手に入る</b>。<br>
+  勝利条件: <b>相手の LP を0にする(KO)</b> / <b>チェックメイト</b>。`;}
+function ruleMenuHTML(){return `
+  攻撃ダメージ = 基礎打力 × 基礎倍率 × 前列ボーナス。開始時は
+  <b>${fmtNum(CFG.baseDmg)} × ${fmtMult(CFG.baseMult)} × 1.0 = ${initialDmg()}</b>。<br>
+  1手ごとに自分の LP が <b>${fmtNum(CFG.moveCost)}</b> 減る。1手の持ち時間
+  <b>${fmtNum(CFG.turnSeconds)}秒</b>が切れても、何もできずに同じだけ減る。<br>
+  捨て身: 自分の駒をタップしてから攻撃すると、その駒を捧げて拳が恒久的に育つ。<br>
+  　ポーン → 基礎打力 <b>+${fmtNum(CFG.pawnAdd)}</b> / その他 → 基礎倍率に <b>${sacListText()}</b><br>
+  　捧げた駒は消え、その点数は相手に加算される(キングは不可)。<br>
+  前列ボーナス: 捧げた駒が1段前に出ているごとに<b>+${fmtNum(CFG.frontStep)}</b>
+  (自陣最終段 ×1.0 〜 最前列 ×${fmtT(FRONT_MAX_T)})。その一撃限り。<br>
+  いまの拳の強さは顔の下の <b style="color:var(--gold);">✊</b> の数字(=いま殴った時の LP)。`;}
+// 起動時に一度だけ実行。対局が始まった後の数値は hud() が毎フレーム更新する
+function applyConfigText(){
+  document.title='CHESS BATTLE PoC '+CFG.version;
+  document.getElementById('verLabel').textContent=CFG.version;
+  document.querySelectorAll('#modeOpts .opt').forEach(b=>{
+    b.querySelector('small').textContent=AI.depth[b.dataset.mode]+'手読み';
+  });
+  for(const id of ['legend_w','legend_b'])
+    document.getElementById(id).innerHTML=legendHTML();
+  for(const p of ['w','b']){
+    document.getElementById('tnum_'+p).textContent=fmtT(LP0);
+    document.getElementById('pwr_'+p).textContent='✊'+initialDmg();
+  }
+  document.getElementById('myclock_v').textContent=CFG.turnSeconds;
+  document.getElementById('atitle').textContent=TXT.atkTitle;
+  document.getElementById('lbl_base').textContent=TXT.base;
+  document.getElementById('lbl_mult').textContent=TXT.mult;
+  document.getElementById('lbl_front').textContent=TXT.front;
+  document.getElementById('dmg_base').textContent=fmtT(BASE0);
+  document.getElementById('dmg_mult').textContent='×'+fmtM(MULT0);
+  document.getElementById('dmg_front').textContent='×'+fmtT(T);
+  document.getElementById('dmg_total').textContent=initialDmg();
+  document.getElementById('ruleStart').innerHTML=ruleStartHTML();
+  document.getElementById('ruleMenu').innerHTML=ruleMenuHTML();
+}
+
+function hud(){
+  if(!S){requestAnimationFrame(hud);return;}
+  for(const p of ['w','b']){
+    document.getElementById('tnum_'+p).textContent=fmtT(S.lp[p]);
+    document.querySelector('#bar_'+p+' i').style.width=
+      Math.max(0,S.lp[p]/LP0*100)+'%';
+    document.getElementById('score_'+p).textContent=S.captured[p];
+    document.getElementById('pwr_'+p).textContent='✊'+fmtT(attackDmgT(p,null));
+    document.getElementById('fighter_'+p).classList.toggle('active',S.turn===p&&!S.over);
+  }
+  document.getElementById('turnNo').textContent=String(Math.min(S.moveNo,99)).padStart(2,'0');
+
+  // damage calc panel (player perspective)
+  // 駒を選んでいる間は「捧げた後」の値と、その駒の前列ボーナスをそのままプレビューする
+  const sacT=sacTarget();
+  const isPawn=sacT&&sacT.t==='p';
+  const pw=powerAfterSac('w',sacT?sacT.t:null);
+  const fT=sacT?frontT('w',sacT.r):T;
+  const btn=document.getElementById('attackBtn');
+  btn.classList.toggle('sac',!!sacT);
+  document.getElementById('cell_base').classList.toggle('up',!!isPawn);
+  document.getElementById('cell_mult').classList.toggle('up',!!sacT&&!isPawn);
+  document.getElementById('cell_front').classList.toggle('up',fT>T);
+  document.getElementById('lbl_base').textContent=isPawn?sacEffectText('p'):TXT.base;
+  document.getElementById('lbl_mult').textContent=(sacT&&!isPawn)?sacEffectText(sacT.t):TXT.mult;
+  document.getElementById('atitle').textContent = sacT
+    ? '捨て身アタック（'+NAME_JA[sacT.t]+'を捧げる / 相手に+'+PTS[sacT.t]+'点）'
+    : TXT.atkTitle;
+  document.getElementById('dmg_base').textContent=fmtT(pw.baseT);
+  document.getElementById('dmg_mult').textContent='×'+fmtM(pw.multT);
+  document.getElementById('dmg_front').textContent='×'+fmtT(fT);
+  document.getElementById('dmg_total').textContent=fmtT(attackDmgT('w',sacT));
+  btn.disabled=S.over||S.paused||S.turn!=='w';
+
+  // フッターは「この手番の残り秒数」。手番が移るたびリセットされる
+  const left=Math.max(0,Math.ceil(S.turnLeft));
+  const mc=document.getElementById('myclock_v');
+  mc.textContent=left;
+  mc.classList.toggle('warn', S.turnLeft<=CFG.warnSeconds && S.turnLeft>CFG.dangerSeconds);
+  mc.classList.toggle('low',  S.turnLeft<=CFG.dangerSeconds);
+  document.getElementById('myclock_l').textContent=
+    (S.turn==='w'?'あなたの手番':'相手の手番')+' 残り';
+
+  // 残り dangerSeconds 秒からは盤面の上に大きくカウントダウンを出す
+  const big=document.getElementById('bigcount');
+  const show=!S.over&&!S.paused&&S.turnLeft<=CFG.dangerSeconds;
+  big.classList.toggle('on',show);
+  document.getElementById('boardarea').classList.toggle('danger',show);
+  if(show){
+    big.textContent=left;
+    // 1秒ごとに拍動させる(整数が変わったタイミングでアニメを打ち直す)
+    if(big.dataset.n!==String(left)){
+      big.dataset.n=String(left);
+      big.classList.remove('beat'); void big.offsetWidth; big.classList.add('beat');
+    }
+  }else big.dataset.n='';
+
+  document.getElementById('thinking').classList.toggle('on',!!S.aiThinking&&!S.over);
+
+  requestAnimationFrame(hud);
+}
+
+function log(msg){document.getElementById('log').textContent=msg;}
+function shake(){
+  const app=document.getElementById('app');
+  app.classList.remove('shake');
+  void app.offsetWidth;
+  app.classList.add('shake');
+}
+function lunge(attacker){
+  const a=document.getElementById('char_'+attacker);
+  const d=document.getElementById('char_'+other(attacker));
+  a.classList.remove('lunge'); void a.offsetWidth; a.classList.add('lunge');
+  d.classList.add('hurt');
+  setTimeout(()=>d.classList.remove('hurt'),350);
+}
+function dmgPop(defender,text){
+  const sc=document.getElementById('scene');
+  const fx=document.createElement('div');
+  fx.className='dmgpop';
+  fx.textContent=text;
+  fx.style.left=(defender==='b'?62+Math.random()*12:14+Math.random()*12)+'%';
+  fx.style.top=(16+Math.random()*18)+'%';
+  sc.appendChild(fx);
+  setTimeout(()=>fx.remove(),750);
+}
+function pwrGrow(p){
+  const el=document.getElementById('pwr_'+p);
+  el.classList.remove('grow'); void el.offsetWidth; el.classList.add('grow');
+}
+// 捧げた駒が砕け散る演出。盤の再描画で消えないよう #boardarea に置く
+function sacFx(r,c){
+  const area=document.getElementById('boardarea');
+  const sq=boardEl.children[r*8+c];
+  if(!sq)return;
+  const a=area.getBoundingClientRect(), s=sq.getBoundingClientRect();
+  const fx=document.createElement('div');
+  fx.className='sacfx';
+  fx.style.left=(s.left-a.left)+'px';
+  fx.style.top=(s.top-a.top)+'px';
+  fx.style.width=s.width+'px';
+  fx.style.height=s.height+'px';
+  fx.style.fontSize=(s.width*0.78)+'px';  // 盤のcqw指定は外では効かないので実寸で渡す
+  fx.innerHTML=sq.innerHTML;
+  area.appendChild(fx);
+  setTimeout(()=>fx.remove(),650);
+}
+function flashBar(p){
+  const b=document.getElementById('bar_'+p);
+  b.classList.add('hitflash');
+  setTimeout(()=>b.classList.remove('hitflash'),350);
+}
+
+/* ---------------- UI wiring ---------------- */
+let pickedMode='normal';
+document.querySelectorAll('#modeOpts .opt').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('#modeOpts .opt').forEach(b=>b.classList.remove('sel'));
+    btn.classList.add('sel');
+    pickedMode=btn.dataset.mode;
+  });
+});
+document.getElementById('startBtn').addEventListener('click',()=>{
+  document.getElementById('startOverlay').style.display='none';
+  newGame(pickedMode);
+});
+document.getElementById('restartBtn').addEventListener('click',()=>{
+  document.getElementById('resultOverlay').style.display='none';
+  document.getElementById('startOverlay').style.display='flex';
+});
+// 駒を選択中なら、その駒を犠牲にした「捨て身アタック」になる
+document.getElementById('attackBtn').addEventListener('click',()=>tryAttack('w',sacTarget()));
+document.getElementById('menuBtn').addEventListener('click',()=>{
+  if(!S)return;
+  S.paused=true;
+  document.getElementById('menuOverlay').style.display='flex';
+});
+document.getElementById('resumeBtn').addEventListener('click',()=>{
+  document.getElementById('menuOverlay').style.display='none';
+  if(S){S.paused=false;renderBoard();}
+});
+document.getElementById('retireBtn').addEventListener('click',()=>{
+  document.getElementById('menuOverlay').style.display='none';
+  if(S)S.paused=false;
+  document.getElementById('startOverlay').style.display='flex';
+});
+applyConfigText();
+preloadAssets();
+</script>
+</body>
+</html>
